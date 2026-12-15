@@ -1,95 +1,684 @@
-import {useEffect,useMemo,useState} from 'react';
-import {Routes,Route,Link,useParams,useNavigate,NavLink} from 'react-router-dom';
-import {useQuery,useMutation,useQueryClient} from '@tanstack/react-query';
-import {ReactFlow,Background,Controls,MiniMap,Node,Edge} from '@xyflow/react';
-import {PieChart,Pie,Cell,BarChart,Bar,XAxis,YAxis,Tooltip,ResponsiveContainer} from 'recharts';
-import {api,j} from './api'; import type {Repo,FileItem,Profile} from './types';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Routes, Route, Link, useParams, useNavigate, NavLink } from 'react-router-dom';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ReactFlow, Background, Controls, MiniMap, type Node, type Edge } from '@xyflow/react';
+import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { api, j } from './api';
+import type { Repo, FileItem, Profile } from './types';
 
-const COLORS=['#38bdf8','#818cf8','#34d399','#fbbf24','#f472b6','#a78bfa','#60a5fa','#fb923c'];
-const langColor=(l:string)=> l==='python'?'#fbbf24':l==='typescript'?'#38bdf8':l==='javascript'?'#facc15':'#94a3b8';
-function Shell({children}:{children:any}){ const nav=useNavigate(); const out=()=>{localStorage.removeItem('ca_token');nav('/login')}; return <div className="min-h-screen"><header className="border-b border-slate-800 bg-slate-950/80 sticky top-0 z-20"><div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between"><Link to="/" className="font-bold text-lg">◈ CodeAtlas</Link><nav className="flex gap-4 text-sm items-center"><Link to="/app">Repositories</Link><span className="text-slate-500">Static analysis · Dependency graphs · Grounded AI</span>{localStorage.getItem('ca_token')?<button onClick={out} className="text-slate-300">Sign out</button>:<Link to="/login" className="btn !py-1.5">Sign in</Link>}</nav></div></header><main className="max-w-7xl mx-auto px-4 py-6">{children}</main></div> }
-function Landing(){ const [url,setUrl]=useState(''); const [branch,setBranch]=useState('main'); const [msg,setMsg]=useState(''); const nav=useNavigate();
- const imp=useMutation({mutationFn:async()=>api('/api/v1/repositories/github',{method:'POST',body:j({repository_url:url,branch})}),onSuccess:(d:any)=>nav(`/app/${d.repository_id}`),onError:(e:any)=>setMsg(e.message)});
- const up=useMutation({mutationFn:async(f:File)=>{const fd=new FormData();fd.append('file',f);return api('/api/v1/repositories/upload',{method:'POST',body:fd})},onSuccess:(d:any)=>nav(`/app/${d.repository_id}`),onError:(e:any)=>setMsg(e.message)});
- return <Shell><section className="py-16 text-center max-w-3xl mx-auto"><h1 className="text-5xl font-bold leading-tight">Understand any codebase,<br/>file by file.</h1><p className="text-slate-400 mt-4">CodeAtlas builds a deterministic static-analysis dependency graph for Python, JavaScript and TypeScript repositories — then explains what each file contributes. The LLM never invents dependencies.</p>
- <div className="card p-5 mt-8 text-left"><label className="text-sm text-slate-400">Import a public GitHub repository</label><div className="flex gap-2 mt-2"><input className="input" placeholder="https://github.com/owner/project" value={url} onChange={e=>setUrl(e.target.value)}/><input className="input !w-32" value={branch} onChange={e=>setBranch(e.target.value)} placeholder="branch"/><button className="btn" disabled={!url||imp.isPending} onClick={()=>imp.mutate()}>{imp.isPending?'Importing…':'Analyse'}</button></div>
- <div className="mt-4 flex items-center gap-3"><span className="text-slate-500 text-sm">or</span><label className="btn cursor-pointer !bg-slate-800">Upload ZIP<input type="file" accept=".zip" className="hidden" onChange={e=>e.target.files?.[0]&&up.mutate(e.target.files[0])}/></label>{up.isPending&&<span>Uploading…</span>}</div>{msg&&<p className="text-red-400 text-sm mt-3">{msg} — sign in first if needed.</p>}<p className="text-xs text-slate-500 mt-3">Repository code is never executed. ZIPs are extracted safely with size/traversal limits.</p></div></section>
- <section className="grid md:grid-cols-3 gap-4">{[['Deterministic graph','Python AST + JS/TS parsing resolve imports to real files. Cycles preserved, externals excluded.'],['File intelligence','Purpose, responsibilities, architectural role and line-level evidence for every supported file.'],['Impact & answers','Reverse-traversal impact scores with explanations, plus a grounded assistant that cites files and lines.']].map(([t,d])=><div key={t} className="card p-5"><h3 className="font-semibold">{t}</h3><p className="text-slate-400 text-sm mt-2">{d}</p></div>)}</section></Shell> }
+const COLORS = ['#e38974', '#9ec3d6', '#8fbfa4', '#e4bc74', '#d4a294', '#7f9e90', '#c98b74', '#d7c094'];
+const langColor = (l: string) =>
+  l === 'python' ? '#e4bc74' : l === 'typescript' ? '#9ec3d6' : l === 'javascript' ? '#e38974' : '#9a8b7b';
 
-function Auth({mode}:{mode:string}){ const [email,setEmail]=useState('');const [pw,setPw]=useState('');const [err,setErr]=useState('');const nav=useNavigate();
- const m=useMutation({mutationFn:async()=>api(`/api/v1/auth/${mode}`,{method:'POST',body:j({email,password:pw})}),onSuccess:(d:any)=>{localStorage.setItem('ca_token',d.access_token);nav('/app')},onError:(e:any)=>setErr(e.message)});
- return <Shell><div className="max-w-sm mx-auto card p-6 mt-10"><h2 className="text-xl font-bold">{mode==='register'?'Create account':'Sign in'}</h2><form className="space-y-3 mt-4" onSubmit={e=>{e.preventDefault();m.mutate()}}><input className="input" type="email" required placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)}/><input className="input" type="password" required placeholder="Password (8+ chars)" value={pw} onChange={e=>setPw(e.target.value)}/>{err&&<p className="text-red-400 text-sm">{err}</p>}<button className="btn w-full">{mode==='register'?'Register':'Sign in'}</button></form><p className="text-sm text-slate-400 mt-4">{mode==='register'?<>Already have an account? <Link className="text-sky-400" to="/login">Sign in</Link></>:<>New here? <Link className="text-sky-400" to="/register">Register</Link></>}</p></div></Shell> }
+function Mark() {
+  return (
+    <svg className="mark" viewBox="0 0 36 36" aria-hidden>
+      <circle cx="18" cy="18" r="16.25" fill="none" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M18 4.5 L20.4 18 L18 31.5 L15.6 18 Z" fill="currentColor" />
+      <path d="M4.5 18 H31.5" stroke="currentColor" strokeWidth="1" />
+      <circle cx="18" cy="18" r="2.15" fill="#0e0d0b" stroke="currentColor" strokeWidth="1" />
+    </svg>
+  );
+}
 
-function Dashboard(){ const q=useQuery({queryKey:['repos'],queryFn:()=>api('/api/v1/repositories')}); const nav=useNavigate(); const qc=useQueryClient();
- const del=useMutation({mutationFn:(id:string)=>api(`/api/v1/repositories/${id}`,{method:'DELETE'}),onSuccess:()=>qc.invalidateQueries({queryKey:['repos']})});
- if(q.isLoading) return <Shell><p>Loading repositories…</p></Shell>; if(q.isError) return <Shell><p className="text-red-400">Failed to load. {(q.error as Error).message}</p></Shell>;
- return <Shell><div className="flex justify-between items-center"><h1 className="text-2xl font-bold">Repositories</h1><Link to="/" className="btn">+ Import repository</Link></div>
- {!q.data?.length?<div className="card p-10 text-center mt-6 text-slate-400">No repositories yet. Import a GitHub URL or ZIP from the home page.</div>:<div className="grid md:grid-cols-2 gap-4 mt-6">{q.data.map((r:Repo)=><div key={r.id} className="card p-5 cursor-pointer hover:border-sky-500" onClick={()=>nav(`/app/${r.id}`)}><div className="flex justify-between"><h3 className="font-semibold">{r.name}</h3><span className="text-xs px-2 py-1 rounded bg-slate-800">{r.status}</span></div><p className="text-sm text-slate-400 mt-1">{r.source_type} {r.branch&&`· ${r.branch}`} {r.file_count!==undefined&&`· ${r.file_count} files`}</p>{r.error&&<p className="text-red-400 text-sm mt-2">{r.error}</p>}<button className="text-red-400 text-sm mt-3" onClick={e=>{e.stopPropagation();del.mutate(r.id)}}>Delete</button></div>)}</div>}</Shell> }
+function Stamp({ status }: { status?: string }) {
+  const s = (status || 'pending').toLowerCase();
+  const tone = s === 'completed' || s === 'parsed' ? 'ok' : s === 'failed' ? 'bad' : 'wait';
+  return <span className={`stamp ${tone}`}>{s}</span>;
+}
 
-function RepoLayout(){ const {id}=useParams(); const {data:repo}=useQuery({queryKey:['repo',id],queryFn:()=>api(`/api/v1/repositories/${id}`),refetchInterval:3000});
- const {data:analysis}=useQuery({queryKey:['analysis',id],queryFn:()=>api(`/api/v1/repositories/${id}/analysis`),refetchInterval:(q:any)=>q.state.data?.status==='completed'?false:3000});
- const job=analysis?.jobs?.[0];
- return <Shell><div className="flex flex-wrap justify-between gap-3"><div><h1 className="text-2xl font-bold">{repo?.name||'Repository'}</h1><p className="text-sm text-slate-400">{repo?.source_type} {repo?.branch&&`· ${repo.branch}`} {repo?.commit_sha&&`· ${repo.commit_sha.slice(0,8)}`} · status: {repo?.status||analysis?.status||'…'}</p></div>
- <nav className="flex gap-2 text-sm">{[['','Explorer'],['graph','Graph'],['impact','Impact'],['chat','Assistant'],['report','Report']].map(([s,l])=><NavLink key={l} to={`/app/${id}/${s}`} end={s===''} className={({isActive})=>`px-3 py-1.5 rounded ${isActive?'bg-sky-600':'bg-slate-800'}`}>{l}</NavLink>)}</nav></div>
- {job&&job.status!=='completed'&&job.status!=='failed'&&<div className="mt-4 card p-4"><div className="flex justify-between text-sm"><span>{job.stage}…</span><span>{job.progress}%</span></div><div className="h-2 bg-slate-800 rounded mt-2"><div className="h-2 bg-sky-500 rounded" style={{width:`${job.progress}%`}}/></div></div>}
- {repo?.status==='failed'&&<p className="text-red-400 mt-4">Analysis failed: {repo.error}</p>}
- <Routes><Route index element={<DashboardStats id={id!}/>}/><Route path="dashboard" element={<DashboardStats id={id!}/>}/><Route path="graph" element={<GraphView id={id!}/>}/><Route path="impact" element={<ImpactView id={id!}/>}/><Route path="chat" element={<ChatView id={id!}/>}/><Route path="report" element={<ReportView id={id!}/>}/></Routes></Shell> }
+function Shell({ children }: { children: ReactNode }) {
+  const nav = useNavigate();
+  const signedIn = !!localStorage.getItem('ca_token');
+  const out = () => {
+    localStorage.removeItem('ca_token');
+    nav('/login');
+  };
+  return (
+    <div>
+      <header className="mast">
+        <div className="mast-inner">
+          <Link to="/" className="brand">
+            <Mark />
+            <span>Code<em>Atlas</em></span>
+          </Link>
+          <nav className="mast-nav">
+            <Link to="/app">Repositories</Link>
+            {signedIn ? (
+              <button className="linkish" onClick={out}>Sign out</button>
+            ) : (
+              <Link to="/login" className="btn-line" style={{ padding: '0.35rem 0.7rem' }}>Sign in</Link>
+            )}
+          </nav>
+        </div>
+      </header>
+      <main className="page">{children}</main>
+    </div>
+  );
+}
 
-function DashboardStats({id}:{id:string}){ const st=useQuery({queryKey:['stats',id],queryFn:()=>api(`/api/v1/repositories/${id}/statistics`),refetchInterval:3000});
- const files=useQuery({queryKey:['files',id],queryFn:()=>api(`/api/v1/repositories/${id}/files?page_size=500`)});
- const [sel,setSel]=useState<FileItem|null>(null); const [src,setSrc]=useState(''); const [search,setSearch]=useState('');
- const detail=useQuery({queryKey:['file',sel?.id],queryFn:()=>api(`/api/v1/repositories/${id}/files/${sel!.id}`),enabled:!!sel});
- useEffect(()=>{ if(sel) api(`/api/v1/repositories/${id}/files/${sel.id}/source`).then((d:any)=>setSrc(d.content)).catch(()=>setSrc('// source unavailable')); },[sel]);
- const langs=useMemo(()=>Object.entries(st.data?.language_distribution||{}).map(([name,value])=>({name,value})),[st.data]);
- const filtered=(files.data?.files||[]).filter((f:FileItem)=>f.path.toLowerCase().includes(search.toLowerCase()));
- if(st.isLoading) return <p className="mt-6">Loading analysis…</p>;
- return <div className="mt-6 space-y-4"><div className="grid grid-cols-2 md:grid-cols-4 gap-4">{[['Total files',st.data?.total_files],['Supported files',st.data?.supported_files],['Internal dependencies',st.data?.dependency_count],['Unresolved / External',`${st.data?.unresolved_count||0} / ${st.data?.external_count||0}`]].map(([k,v])=><div key={k as string} className="card p-4"><p className="text-slate-400 text-sm">{k}</p><p className="text-2xl font-bold">{v??'—'}</p></div>)}</div>
- <div className="grid md:grid-cols-3 gap-4"><div className="card p-4 h-64"><h3 className="font-semibold mb-2">Languages</h3>{langs.length?<ResponsiveContainer><PieChart><Pie data={langs} dataKey="value" nameKey="name" outerRadius={70}>{langs.map((_,i)=><Cell key={i} fill={COLORS[i%COLORS.length]}/>)}</Pie><Tooltip/></PieChart></ResponsiveContainer>:<p className="text-slate-400 text-sm">No data yet — analysis may still be running.</p>}</div>
- <div className="card p-4 md:col-span-2 h-64"><h3 className="font-semibold mb-2">Most depended-upon files</h3>{st.data?.graph?.most_depended_upon?.length?<ResponsiveContainer><BarChart data={st.data.graph.most_depended_upon.slice(0,6)} layout="vertical"><XAxis type="number"/><YAxis type="category" dataKey="path" width={180} tick={{fontSize:10}}/><Tooltip/><Bar dataKey="in_degree" fill="#38bdf8"/></BarChart></ResponsiveContainer>:<p className="text-slate-400 text-sm">No internal dependencies detected yet.</p>}</div></div>
- <div className="grid lg:grid-cols-[280px_1fr_340px] gap-4 h-[560px]"><div className="card p-3 overflow-auto"><input className="input mb-2" placeholder="Search files…" value={search} onChange={e=>setSearch(e.target.value)}/>{filtered.map((f:FileItem)=><button key={f.id} onClick={()=>setSel(f)} className={`block w-full text-left px-2 py-1.5 rounded text-sm mono ${sel?.id===f.id?'bg-sky-800':'hover:bg-slate-800'}`}><span style={{color:langColor(f.language)}}>●</span> {f.path}</button>)}{!filtered.length&&<p className="text-slate-500 text-sm p-2">No files match.</p>}</div>
- <div className="card overflow-auto"><pre className="p-4 text-xs leading-5">{src?src.split('\n').map((l:string,i:number)=><div key={i}><span className="text-slate-600 select-none">{String(i+1).padStart(4,' ')} </span>{l||' '}</div>):<span className="text-slate-400">Select a file to view source.</span>}</pre></div>
- <div className="card p-4 overflow-auto">{!sel?<p className="text-slate-400 text-sm">Select a file to see its intelligence profile.</p>:detail.isLoading?<p>Loading profile…</p>:<FileProfileView f={sel} d={detail.data}/>}</div></div></div> }
+function Constellation() {
+  return (
+    <svg className="constellation" viewBox="0 0 440 148" aria-hidden>
+      <line x1="36" y1="46" x2="150" y2="28" />
+      <line x1="150" y1="28" x2="248" y2="96" />
+      <line x1="150" y1="28" x2="318" y2="40" />
+      <line x1="248" y1="96" x2="392" y2="112" />
+      <line x1="318" y1="40" x2="392" y2="112" />
+      <circle cx="36" cy="46" r="5" />
+      <circle cx="150" cy="28" r="5" />
+      <circle cx="248" cy="96" r="5" />
+      <circle cx="318" cy="40" r="5" />
+      <circle cx="392" cy="112" r="5" />
+      <text x="46" y="42">app.py</text>
+      <text x="162" y="24">routes.ts</text>
+      <text x="214" y="122">models.py</text>
+      <text x="330" y="34">db.py</text>
+      <text x="338" y="136">cli.js</text>
+    </svg>
+  );
+}
 
-function FileProfileView({f,d}:{f:FileItem,d:any}){ const p:Profile=d?.profile; return <div><h3 className="font-semibold mono text-sm break-all">{f.path}</h3><p className="text-xs text-slate-400 mt-1">{f.language} · {f.analysis_status} · {f.size_bytes} bytes</p>
- {!p||(!p.purpose&&f.analysis_status!=='completed')?<p className="mt-3 text-amber-300 text-sm">No profile generated ({f.analysis_status}{f.parse_error?`: ${f.parse_error}`:''}). This file is shown without fabricated explanation.</p>:<>
- <p className="mt-3 text-sm"><b>Role:</b> {p.architectural_role}</p><p className="mt-2 text-sm text-slate-200">{p.purpose}</p><p className="mt-2 text-sm text-slate-400">{p.contribution}</p>
- <h4 className="font-semibold mt-4 text-sm">Responsibilities</h4><ul className="list-disc ml-5 text-sm text-slate-300">{p.responsibilities.map((r:string)=><li key={r}>{r}</li>)}</ul>
- <h4 className="font-semibold mt-4 text-sm">Dependencies ({d.dependencies?.length||0})</h4><p className="mono text-xs text-sky-300 break-all">{d.dependencies?.join(', ')||'none'}</p>
- <h4 className="font-semibold mt-3 text-sm">Dependents ({d.dependents?.length||0})</h4><p className="mono text-xs text-emerald-300 break-all">{d.dependents?.join(', ')||'none'}</p>
- {(f.external_imports?.length||0)>0&&<><h4 className="font-semibold mt-3 text-sm">External imports</h4><p className="mono text-xs text-slate-400">{(f.external_imports||[]).join(', ')}</p></>}
- <h4 className="font-semibold mt-4 text-sm">Evidence</h4>{p.evidence.map((e:any,i:number)=><p key={i} className="text-xs text-slate-400 mt-1">• {e.claim} — <span className="mono">{e.source_symbol}</span> lines {e.line_start}–{e.line_end}</p>)}
- <p className="text-[11px] text-slate-500 mt-3">Generated by {p.generation_method} · depth {d.dependency_depth}</p></>}</div> }
+function Landing() {
+  const [url, setUrl] = useState('');
+  const [branch, setBranch] = useState('main');
+  const [msg, setMsg] = useState('');
+  const nav = useNavigate();
+  const imp = useMutation({
+    mutationFn: async () => api('/api/v1/repositories/github', { method: 'POST', body: j({ repository_url: url, branch }) }),
+    onSuccess: (d: any) => nav(`/app/${d.repository_id}`),
+    onError: (e: any) => setMsg(e.message),
+  });
+  const up = useMutation({
+    mutationFn: async (f: File) => {
+      const fd = new FormData();
+      fd.append('file', f);
+      return api('/api/v1/repositories/upload', { method: 'POST', body: fd });
+    },
+    onSuccess: (d: any) => nav(`/app/${d.repository_id}`),
+    onError: (e: any) => setMsg(e.message),
+  });
+  return (
+    <Shell>
+      <section className="hero">
+        <div>
+          <p className="kicker">Field plate · Python, JavaScript, TypeScript</p>
+          <h1 className="display">Know which file<br />actually holds<br />the <em>structure.</em></h1>
+          <p className="lede">
+            CodeAtlas draws a dependency graph it can defend. Imports are resolved to real files, cycles stay visible,
+            and every explanation points at a path and a line range. The model is only allowed to read the map. It does not get to invent edges.
+          </p>
+          <Constellation />
+        </div>
+        <div className="slip">
+          <p className="kicker">Import</p>
+          <h2>Bring a repository in.</h2>
+          <label className="slip-label" htmlFor="repo-url">Public GitHub URL</label>
+          <div className="row">
+            <input id="repo-url" className="field" placeholder="https://github.com/owner/project" value={url} onChange={e => setUrl(e.target.value)} />
+          </div>
+          <label className="slip-label" htmlFor="repo-branch">Branch</label>
+          <div className="row">
+            <input id="repo-branch" className="field branch" value={branch} onChange={e => setBranch(e.target.value)} placeholder="branch" />
+            <button className="btn" disabled={!url || imp.isPending} onClick={() => imp.mutate()}>{imp.isPending ? 'Importing…' : 'Analyse'}</button>
+          </div>
+          <div className="or-row">or a zip</div>
+          <label className="btn-line" style={{ width: '100%' }}>
+            {up.isPending ? 'Uploading…' : 'Upload a ZIP archive'}
+            <input type="file" accept=".zip" hidden onChange={e => e.target.files?.[0] && up.mutate(e.target.files[0])} />
+          </label>
+          {msg && <p className="err">{msg} — sign in first if needed.</p>}
+          <p className="fine">Repository code is never executed. ZIP archives are extracted with size and path-traversal limits.</p>
+        </div>
+      </section>
+      <section className="index">
+        {[
+          ['01', 'Deterministic graph', 'Python AST and a line-aware JavaScript / TypeScript parse resolve imports onto real files. Cycles are kept. External packages stay outside the graph.'],
+          ['02', 'File intelligence', 'Purpose, responsibilities, architectural role, and the line ranges those claims rest on — for every supported file. If a profile cannot be made, the file is shown without a made-up story.'],
+          ['03', 'Impact & answers', 'Reverse traversal produces an explainable score, not a defect probability. The assistant answers from retrieved code and cites the files it used.'],
+        ].map(([n, t, d]) => (
+          <article key={n}>
+            <span className="num">{n}</span>
+            <h3>{t}</h3>
+            <p>{d}</p>
+          </article>
+        ))}
+      </section>
+      <p className="colophon">Code is read, never run · Edges come from the parser, not the model</p>
+    </Shell>
+  );
+}
 
-function GraphView({id}:{id:string}){ const [lang,setLang]=useState('');const [rel,setRel]=useState('');const [search,setSearch]=useState('');const [sel,setSel]=useState<any>(null);
- const q=useQuery({queryKey:['graph',id,lang,rel,search],queryFn:()=>api(`/api/v1/repositories/${id}/graph?page_size=500&language=${lang}&relationship_type=${rel}&search=${encodeURIComponent(search)}`)});
- const nb=useQuery({queryKey:['nb',sel?.id],queryFn:async()=>{const files=await api(`/api/v1/repositories/${id}/files?search=${encodeURIComponent(sel.path)}`);const f=files.files.find((x:any)=>x.path===sel.path);return f?api(`/api/v1/repositories/${id}/graph/neighborhood/${f.id}?depth=2`):null},enabled:!!sel});
- const nodes:Node[]=(q.data?.nodes||[]).map((n:any,i:number)=>({id:n.path,position:{x:(i%10)*240,y:Math.floor(i/10)*130},data:{label:`${n.path.split('/').pop()} (${n.in_degree}←)`},style:{background:'#0f172a',color:'#e2e8f0',border:`2px solid ${langColor(n.language)}`,borderRadius:8,fontSize:11,width:200}}));
- const edges:Edge[]=(q.data?.edges||[]).map((e:any,i:number)=>({id:String(i),source:e.source,target:e.target,label:e.relationship_type==='DYNAMIC_IMPORT'?'dynamic':undefined,animated:e.relationship_type==='DYNAMIC_IMPORT'}));
- return <div className="mt-6"><div className="flex flex-wrap gap-2 mb-3"><input className="input !w-64" placeholder="Search nodes…" value={search} onChange={e=>setSearch(e.target.value)}/><select className="input !w-44" value={lang} onChange={e=>setLang(e.target.value)}><option value="">All languages</option><option>python</option><option>javascript</option><option>typescript</option></select><select className="input !w-48" value={rel} onChange={e=>setRel(e.target.value)}><option value="">All relationships</option><option>IMPORTS</option><option>REEXPORTS</option><option>DYNAMIC_IMPORT</option></select><span className="text-sm text-slate-400 self-center">{q.data?.total_nodes||0} nodes · {q.data?.total_edges||0} edges (deterministic grid layout)</span></div>
- {q.isLoading?<p>Loading graph…</p>:!nodes.length?<div className="card p-10 text-center text-slate-400">No nodes match these filters.</div>:<div className="grid lg:grid-cols-[1fr_300px] gap-4"><div className="card h-[560px]"><ReactFlow nodes={nodes} edges={edges} onNodeClick={(_,n)=>setSel(n)} fitView><Background/><Controls/><MiniMap/></ReactFlow></div><div className="card p-4">{!sel?<p className="text-slate-400 text-sm">Select a node to inspect its neighbourhood. Clicking loads depth-2 neighbours (search/filter above to keep large graphs manageable).</p>:<div><h3 className="font-semibold mono text-sm break-all">{sel.id}</h3>{nb.isLoading?<p className="text-sm mt-2">Loading neighbourhood…</p>:nb.data?<><p className="text-sm mt-2">Neighbours: {nb.data.nodes.length}</p><ul className="mono text-xs mt-2 space-y-1 text-slate-300">{nb.data.nodes.map((n:any)=><li key={n.id}>{n.path}</li>)}</ul></>:<p className="text-sm mt-2">No neighbourhood data.</p>}</div>}</div></div>}</div> }
+function Auth({ mode }: { mode: string }) {
+  const [email, setEmail] = useState('');
+  const [pw, setPw] = useState('');
+  const [err, setErr] = useState('');
+  const nav = useNavigate();
+  const m = useMutation({
+    mutationFn: async () => api(`/api/v1/auth/${mode}`, { method: 'POST', body: j({ email, password: pw }) }),
+    onSuccess: (d: any) => {
+      localStorage.setItem('ca_token', d.access_token);
+      nav('/app');
+    },
+    onError: (e: any) => setErr(e.message),
+  });
+  const register = mode === 'register';
+  return (
+    <Shell>
+      <div className="auth-wrap slip">
+        <p className="kicker">{register ? 'New plate' : 'Return'}</p>
+        <h2>{register ? 'Create an account' : 'Sign in'}</h2>
+        <form onSubmit={e => { e.preventDefault(); m.mutate(); }}>
+          <input className="field" type="email" required autoComplete="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} />
+          <input className="field" type="password" required autoComplete={register ? 'new-password' : 'current-password'} placeholder="Password (8+ chars)" value={pw} onChange={e => setPw(e.target.value)} />
+          {err && <p className="err" style={{ marginTop: 0 }}>{err}</p>}
+          <button className="btn" disabled={m.isPending}>{register ? 'Register' : 'Sign in'}</button>
+        </form>
+        <p className="switch">
+          {register ? <>Already have an account? <Link to="/login">Sign in</Link></> : <>New here? <Link to="/register">Register</Link></>}
+        </p>
+      </div>
+    </Shell>
+  );
+}
 
-function ImpactView({id}:{id:string}){ const files=useQuery({queryKey:['files',id],queryFn:()=>api(`/api/v1/repositories/${id}/files?page_size=500`)});
- const [fid,setFid]=useState(''); const m=useMutation({mutationFn:()=>api(`/api/v1/repositories/${id}/files/${fid}/impact`,{method:'POST'})});
- return <div className="mt-6 card p-5 max-w-3xl"><h2 className="font-bold text-lg">Impact analysis</h2><p className="text-sm text-slate-400 mt-1">Reverse traversal from the selected file. Score is an explainable heuristic (0.4·direct + 0.4·transitive + 0.2·centrality), not a defect probability.</p>
- <div className="flex gap-2 mt-4"><select className="input" value={fid} onChange={e=>setFid(e.target.value)}><option value="">Select a file…</option>{(files.data?.files||[]).map((f:FileItem)=><option key={f.id} value={f.id}>{f.path}</option>)}</select><button className="btn" disabled={!fid||m.isPending} onClick={()=>m.mutate()}>Analyse impact</button></div>
- {m.isError&&<p className="text-red-400 mt-3">{(m.error as Error).message}</p>}{m.data&&<div className="mt-5 space-y-3"><div className="flex gap-6"><div><p className="text-slate-400 text-sm">Impact score</p><p className="text-3xl font-bold">{m.data.impact_score}</p></div><div><p className="text-slate-400 text-sm">Affected files</p><p className="text-3xl font-bold">{m.data.affected_count}</p></div><div><p className="text-slate-400 text-sm">Direct dependents</p><p className="text-3xl font-bold">{m.data.direct_dependents.length}</p></div></div>
- <p className="text-xs text-slate-500 mono">breakdown: {JSON.stringify(m.data.score_breakdown)}</p>
- <h4 className="font-semibold">Why each file is included</h4>{m.data.explanations.map((e:any)=><p key={e.path} className="text-sm text-slate-300"><span className="mono text-sky-300">{e.path}</span> (depth {e.depth}) — {e.reason}</p>)}
- {!!m.data.suggested_tests?.length&&<><h4 className="font-semibold">Suggested tests to run</h4><p className="mono text-xs text-emerald-300">{m.data.suggested_tests.join(', ')}</p></>}
- {!m.data.affected_count&&<p className="text-slate-400 text-sm">Nothing depends on this file (within detected internal imports).</p>}</div>}</div> }
+function Dashboard() {
+  const q = useQuery({ queryKey: ['repos'], queryFn: () => api('/api/v1/repositories') });
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const del = useMutation({
+    mutationFn: (id: string) => api(`/api/v1/repositories/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['repos'] }),
+  });
+  if (q.isLoading) return <Shell><p className="wait">Fetching your repositories…</p></Shell>;
+  if (q.isError) return <Shell><p className="err">Failed to load. {(q.error as Error).message}</p></Shell>;
+  return (
+    <Shell>
+      <div className="page-head">
+        <div>
+          <p className="kicker">Your collection</p>
+          <h1>Repositories</h1>
+        </div>
+        <Link to="/" className="btn">Import a repository</Link>
+      </div>
+      {!q.data?.length ? (
+        <div className="empty">
+          <p className="kicker">Empty shelf</p>
+          <p>Nothing here yet. Import a public GitHub repository or a ZIP from the front plate.</p>
+        </div>
+      ) : (
+        <table className="ledger">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Origin</th>
+              <th>Files</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {q.data.map((r: Repo) => (
+              <tr key={r.id} onClick={() => nav(`/app/${r.id}`)}>
+                <td className="repo-name">{r.name}</td>
+                <td className="soft">{r.source_type}{r.branch ? ` · ${r.branch}` : ''}</td>
+                <td className="mono">{r.file_count ?? '—'}</td>
+                <td>
+                  <Stamp status={r.status} />
+                  {r.error && <p className="err">{r.error}</p>}
+                </td>
+                <td>
+                  <button className="linkish" onClick={e => { e.stopPropagation(); del.mutate(r.id); }}>Remove</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Shell>
+  );
+}
 
-function ChatView({id}:{id:string}){ const [msgs,setMsgs]=useState<any[]>([]);const [q,setQ]=useState('');const [sess,setSess]=useState<string|undefined>();
- const m=useMutation({mutationFn:async()=>api(`/api/v1/repositories/${id}/chat`,{method:'POST',body:j({message:q,session_id:sess})}),onSuccess:(d:any)=>{setSess(d.session_id);setMsgs(x=>[...x,{role:'user',content:q},{role:'assistant',content:d.content,citations:d.citations}]);setQ('')}});
- return <div className="mt-6 grid lg:grid-cols-[1fr_280px] gap-4"><div className="card p-4 flex flex-col h-[560px]"><div className="flex-1 overflow-auto space-y-3">{!msgs.length&&<p className="text-slate-400 text-sm">Ask about this repository — e.g. “Which files depend on pkg/models.py?” or “What does this repository do?” Answers are grounded in retrieved code and cite sources.</p>}{msgs.map((x,i)=><div key={i} className={x.role==='user'?'text-right':''}><div className={`inline-block max-w-[85%] p-3 rounded text-sm text-left ${x.role==='user'?'bg-sky-800':'bg-slate-800'}`}><p className="whitespace-pre-wrap">{x.content}</p>{x.citations?.map((c:any,ci:number)=><Link key={ci} to={`/app/${id}`} className="block mono text-xs text-sky-300 mt-1 hover:underline">{c.path}{c.line_start?` :${c.line_start}-${c.line_end}`:''}</Link>)}</div></div>)}{m.isPending&&<p className="text-slate-400 text-sm">Thinking…</p>}{m.isError&&<p className="text-red-400 text-sm">{(m.error as Error).message}</p>}</div>
- <form className="flex gap-2 mt-3" onSubmit={e=>{e.preventDefault();if(q.trim())m.mutate()}}><input className="input" value={q} onChange={e=>setQ(e.target.value)} placeholder="Ask about this codebase…"/><button className="btn">Ask</button></form></div>
- <aside className="card p-4 text-sm text-slate-400"><h3 className="font-semibold text-slate-200">Grounding</h3><p className="mt-2">Retrieval uses code chunks + embeddings, file profiles and the deterministic dependency graph. If evidence is insufficient the assistant says so instead of fabricating citations.</p></aside></div> }
+function RepoLayout() {
+  const { id } = useParams();
+  const { data: repo } = useQuery({ queryKey: ['repo', id], queryFn: () => api(`/api/v1/repositories/${id}`), refetchInterval: 3000 });
+  const { data: analysis } = useQuery({
+    queryKey: ['analysis', id],
+    queryFn: () => api(`/api/v1/repositories/${id}/analysis`),
+    refetchInterval: (q: any) => (q.state.data?.status === 'completed' ? false : 3000),
+  });
+  const job = analysis?.jobs?.[0];
+  const tabs: [string, string][] = [['', 'Explorer'], ['graph', 'Graph'], ['impact', 'Impact'], ['chat', 'Assistant'], ['report', 'Report']];
+  return (
+    <Shell>
+      <div className="page-head">
+        <div>
+          <p className="kicker">Repository {repo?.id ? repo.id.slice(0, 8) : ''}</p>
+          <h1 className="repo-title">{repo?.name || 'Repository'}</h1>
+          <p className="meta">
+            {repo?.source_type} {repo?.branch && `· ${repo.branch}`} {repo?.commit_sha && <span className="mono">· {repo.commit_sha.slice(0, 8)}</span>}
+            {' · '}
+            <Stamp status={repo?.status || analysis?.status || '…'} />
+          </p>
+        </div>
+      </div>
+      <nav className="tabs">
+        {tabs.map(([s, l]) => (
+          <NavLink key={l} to={`/app/${id}/${s}`} end={s === ''} className={({ isActive }) => (isActive ? 'on' : undefined)}>{l}</NavLink>
+        ))}
+      </nav>
+      {job && job.status !== 'completed' && job.status !== 'failed' && (
+        <div className="job">
+          <div className="job-top"><span>{job.stage}…</span><span>{job.progress}%</span></div>
+          <div className="track"><div style={{ width: `${job.progress}%` }} /></div>
+        </div>
+      )}
+      {repo?.status === 'failed' && <p className="err">Analysis failed: {repo.error}</p>}
+      <Routes>
+        <Route index element={<DashboardStats id={id!} />} />
+        <Route path="dashboard" element={<DashboardStats id={id!} />} />
+        <Route path="graph" element={<GraphView id={id!} />} />
+        <Route path="impact" element={<ImpactView id={id!} />} />
+        <Route path="chat" element={<ChatView id={id!} />} />
+        <Route path="report" element={<ReportView id={id!} />} />
+      </Routes>
+    </Shell>
+  );
+}
 
-function ReportView({id}:{id:string}){ const q=useQuery({queryKey:['report',id],queryFn:()=>api(`/api/v1/repositories/${id}/report`)});
- if(q.isLoading) return <p className="mt-6">Generating report…</p>; if(q.isError) return <p className="text-red-400 mt-6">{(q.error as Error).message}</p>;
- const r=q.data; const download=()=>{const a=document.createElement('a');a.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(r,null,2));a.download='architecture-report.json';a.click()};
- return <div className="mt-6 space-y-4"><div className="flex justify-between"><h2 className="text-xl font-bold">Architecture report — {r.repository}</h2><button className="btn" onClick={download}>Export JSON</button></div>
- <div className="card p-5"><p>{r.overview}</p><p className="text-sm text-slate-400 mt-2">Languages: {Object.entries(r.language_distribution).map(([k,v])=>`${k}: ${v}`).join(' · ')}</p><p className="text-sm text-slate-400">Directories: {Object.entries(r.directory_structure).map(([k,v])=>`${k}: ${v}`).join(' · ')}</p><p className="text-sm text-slate-400">Architectural roles: {Object.entries(r.architectural_roles).map(([k,v])=>`${k}: ${v}`).join(' · ')||'—'}</p></div>
- <div className="grid md:grid-cols-2 gap-4"><div className="card p-5"><h3 className="font-semibold">Most depended-upon (hotspots)</h3>{r.potential_hotspots.map((x:any)=><p key={x.path} className="mono text-sm mt-2 text-sky-300">{x.path} <span className="text-slate-400">in_degree={x.in_degree}</span></p>)}</div>
- <div className="card p-5"><h3 className="font-semibold">Disconnected components</h3>{r.disconnected_components?.length?r.disconnected_components.map((c:any,i:number)=><p key={i} className="mono text-sm mt-2">{c.files.join(', ')}</p>):<p className="text-slate-400 text-sm mt-2">None (no isolated files).</p>}<h3 className="font-semibold mt-4">Cycles present: {String(r.dependency_statistics.has_cycles)}</h3></div></div></div> }
+function DashboardStats({ id }: { id: string }) {
+  const st = useQuery({ queryKey: ['stats', id], queryFn: () => api(`/api/v1/repositories/${id}/statistics`), refetchInterval: 3000 });
+  const files = useQuery({ queryKey: ['files', id], queryFn: () => api(`/api/v1/repositories/${id}/files?page_size=500`) });
+  const [sel, setSel] = useState<FileItem | null>(null);
+  const [src, setSrc] = useState('');
+  const [search, setSearch] = useState('');
+  const detail = useQuery({ queryKey: ['file', sel?.id], queryFn: () => api(`/api/v1/repositories/${id}/files/${sel!.id}`), enabled: !!sel });
+  useEffect(() => {
+    if (sel) api(`/api/v1/repositories/${id}/files/${sel.id}/source`).then((d: any) => setSrc(d.content)).catch(() => setSrc('// source unavailable'));
+  }, [sel, id]);
+  const langs = useMemo(() => Object.entries(st.data?.language_distribution || {}).map(([name, value]) => ({ name, value })), [st.data]);
+  const filtered = (files.data?.files || []).filter((f: FileItem) => f.path.toLowerCase().includes(search.toLowerCase()));
+  if (st.isLoading) return <p className="wait">Reading the analysis…</p>;
+  const stats: [string, any][] = [
+    ['Total files', st.data?.total_files],
+    ['Supported files', st.data?.supported_files],
+    ['Internal dependencies', st.data?.dependency_count],
+    ['Unresolved / external', `${st.data?.unresolved_count || 0} / ${st.data?.external_count || 0}`],
+  ];
+  return (
+    <div>
+      <div className="metrics">
+        {stats.map(([k, v]) => (
+          <article key={k}><div className="l">{k}</div><div className="n">{v ?? '—'}</div></article>
+        ))}
+      </div>
+      <div className="charts">
+        <section className="panel">
+          <h3>Languages</h3>
+          {langs.length ? (
+            <div className="lang-split">
+              <ResponsiveContainer>
+                <PieChart>
+                  <Pie data={langs} dataKey="value" nameKey="name" outerRadius={72} stroke="#181614" strokeWidth={2}>
+                    {langs.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                  </Pie>
+                  <Tooltip contentStyle={{ background: '#181614', border: '1px solid #6b5f54', color: '#f3ece3' }} />
+                </PieChart>
+              </ResponsiveContainer>
+              <ul className="legend">
+                {langs.map((l, i) => (
+                  <li key={l.name}><span><i className="swatch" style={{ background: COLORS[i % COLORS.length] }} />{l.name}</span><span className="mono">{String(l.value)}</span></li>
+                ))}
+              </ul>
+            </div>
+          ) : <p className="soft tiny">No data yet — analysis may still be running.</p>}
+        </section>
+        <section className="panel">
+          <h3>Most depended-upon files</h3>
+          {st.data?.graph?.most_depended_upon?.length ? (
+            <div style={{ height: 200 }}>
+              <ResponsiveContainer>
+                <BarChart data={st.data.graph.most_depended_upon.slice(0, 6)} layout="vertical" margin={{ left: 8, right: 12 }}>
+                  <XAxis type="number" tick={{ fontSize: 11, fill: '#c9baa8' }} axisLine={{ stroke: '#342e29' }} tickLine={false} />
+                  <YAxis type="category" dataKey="path" width={168} tick={{ fontSize: 10, fill: '#f3ece3' }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ background: '#181614', border: '1px solid #6b5f54', color: '#f3ece3' }} />
+                  <Bar dataKey="in_degree" fill="#9ec3d6" radius={0} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <p className="soft tiny">No internal dependencies detected yet.</p>}
+        </section>
+      </div>
+      <div className="workbench">
+        <section>
+          <div className="file-search">
+            <input className="field" placeholder="Search files…" value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          {filtered.map((f: FileItem) => (
+            <button key={f.id} onClick={() => setSel(f)} className={`filebtn ${sel?.id === f.id ? 'on' : ''}`}>
+              <i className="dot" style={{ background: sel?.id === f.id ? '#181614' : langColor(f.language) }} />
+              <span>{f.path}</span>
+            </button>
+          ))}
+          {!filtered.length && <p className="placeholder">No files match.</p>}
+        </section>
+        <section>
+          {src ? (
+            <pre className="src">{src.split('\n').map((l: string, i: number) => (
+              <div className="src-line" key={i}><span className="ln">{i + 1}</span>{l || ' '}</div>
+            ))}</pre>
+          ) : <p className="placeholder">Select a file to view source.</p>}
+        </section>
+        <section className="dossier">
+          {!sel ? <p className="soft tiny">Select a file to see its intelligence profile.</p> : detail.isLoading ? <p className="wait" style={{ marginTop: 0 }}>Reading the profile…</p> : <FileProfileView f={sel} d={detail.data} />}
+        </section>
+      </div>
+    </div>
+  );
+}
 
-export default function App(){ return <Routes><Route path="/" element={<Landing/>}/><Route path="/login" element={<Auth mode="login"/>}/><Route path="/register" element={<Auth mode="register"/>}/><Route path="/app" element={<Dashboard/>}/><Route path="/app/:id/*" element={<RepoLayout/>}/></Routes> }
+function FileProfileView({ f, d }: { f: FileItem; d: any }) {
+  const p: Profile = d?.profile;
+  return (
+    <div>
+      <h3>{f.path}</h3>
+      <p className="tiny soft">{f.language} · {f.analysis_status} · {f.size_bytes} bytes</p>
+      {!p || (!p.purpose && f.analysis_status !== 'completed') ? (
+        <p className="err">No profile generated ({f.analysis_status}{f.parse_error ? `: ${f.parse_error}` : ''}). This file is shown without fabricated explanation.</p>
+      ) : (
+        <>
+          <p className="role">{p.architectural_role || '—'}</p>
+          <p>{p.purpose}</p>
+          <p className="soft">{p.contribution}</p>
+          <h4>Responsibilities</h4>
+          <ol>{p.responsibilities.map((r: string) => <li key={r}>{r}</li>)}</ol>
+          <h4>Dependencies ({d.dependencies?.length || 0})</h4>
+          <p className="chip-list">{d.dependencies?.join(', ') || 'none'}</p>
+          <h4>Dependents ({d.dependents?.length || 0})</h4>
+          <p className="chip-list dependents">{d.dependents?.join(', ') || 'none'}</p>
+          {(f.external_imports?.length || 0) > 0 && (
+            <>
+              <h4>External imports</h4>
+              <p className="tiny soft mono">{(f.external_imports || []).join(', ')}</p>
+            </>
+          )}
+          <h4>Evidence</h4>
+          {p.evidence.map((e: any, i: number) => (
+            <p className="evidence" key={i}>• {e.claim} — <span className="mono">{e.source_symbol}</span> lines {e.line_start}–{e.line_end}</p>
+          ))}
+          <p className="tiny soft" style={{ marginTop: '0.9rem' }}>Generated by {p.generation_method} · depth {d.dependency_depth}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function GraphView({ id }: { id: string }) {
+  const [lang, setLang] = useState('');
+  const [rel, setRel] = useState('');
+  const [search, setSearch] = useState('');
+  const [sel, setSel] = useState<any>(null);
+  const q = useQuery({
+    queryKey: ['graph', id, lang, rel, search],
+    queryFn: () => api(`/api/v1/repositories/${id}/graph?page_size=500&language=${lang}&relationship_type=${rel}&search=${encodeURIComponent(search)}`),
+  });
+  const nb = useQuery({
+    queryKey: ['nb', sel?.id],
+    queryFn: async () => {
+      const path = sel.path || sel.id;
+      const files = await api(`/api/v1/repositories/${id}/files?search=${encodeURIComponent(path)}`);
+      const f = files.files.find((x: any) => x.path === path);
+      return f ? api(`/api/v1/repositories/${id}/graph/neighborhood/${f.id}?depth=2`) : null;
+    },
+    enabled: !!sel,
+  });
+  const nodes: Node[] = (q.data?.nodes || []).map((n: any, i: number) => ({
+    id: n.path,
+    position: { x: (i % 10) * 240, y: Math.floor(i / 10) * 130 },
+    data: { label: `${n.path.split('/').pop()} (${n.in_degree}←)`, language: n.language },
+    style: {
+      background: '#181614',
+      color: '#f3ece3',
+      border: '1px solid #6b5f54',
+      borderLeft: `4px solid ${langColor(n.language)}`,
+      borderRadius: 0,
+      fontSize: 11,
+      fontFamily: 'IBM Plex Sans, sans-serif',
+      width: 200,
+      padding: '6px 8px',
+    },
+  }));
+  const edges: Edge[] = (q.data?.edges || []).map((e: any, i: number) => ({
+    id: String(i),
+    source: e.source,
+    target: e.target,
+    label: e.relationship_type === 'DYNAMIC_IMPORT' ? 'dynamic' : undefined,
+    animated: e.relationship_type === 'DYNAMIC_IMPORT',
+    style: { stroke: e.relationship_type === 'DYNAMIC_IMPORT' ? '#e38974' : '#a89888', strokeWidth: 1.15 },
+    labelStyle: { fill: '#e38974', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
+  }));
+  return (
+    <div>
+      <div className="filters">
+        <input className="field" style={{ width: '16rem' }} placeholder="Search nodes…" value={search} onChange={e => setSearch(e.target.value)} />
+        <select className="field" value={lang} onChange={e => setLang(e.target.value)}>
+          <option value="">All languages</option>
+          <option>python</option>
+          <option>javascript</option>
+          <option>typescript</option>
+        </select>
+        <select className="field" value={rel} onChange={e => setRel(e.target.value)}>
+          <option value="">All relationships</option>
+          <option>IMPORTS</option>
+          <option>REEXPORTS</option>
+          <option>DYNAMIC_IMPORT</option>
+        </select>
+        <span className="count">{q.data?.total_nodes || 0} nodes · {q.data?.total_edges || 0} edges · grid layout</span>
+      </div>
+      {q.isLoading ? <p className="wait">Drawing the graph…</p> : !nodes.length ? (
+        <div className="empty"><p className="kicker">No match</p><p>No nodes match these filters.</p></div>
+      ) : (
+        <div className="split">
+          <div className="canvas">
+            <ReactFlow className="atlas-flow" nodes={nodes} edges={edges} onNodeClick={(_, n) => setSel(n)} fitView defaultEdgeOptions={{ type: 'smoothstep' }}>
+              <Background color="#3a342c" gap={22} size={1.1} />
+              <Controls />
+              <MiniMap
+                maskColor="rgba(0,0,0,0.55)"
+                nodeColor={(n) => langColor(String((n.data as any)?.language || ''))}
+              />
+            </ReactFlow>
+          </div>
+          <aside className="side">
+            <p className="kicker">Neighbourhood</p>
+            <h3>Depth 2</h3>
+            {!sel ? (
+              <p className="soft tiny" style={{ marginTop: '0.7rem' }}>Select a station on the plate. Search and filters above keep a large graph readable.</p>
+            ) : (
+              <div>
+                <p className="path">{sel.id}</p>
+                {nb.isLoading ? <p className="tiny" style={{ marginTop: '0.6rem' }}>Loading neighbourhood…</p> : nb.data ? (
+                  <>
+                    <p className="tiny soft" style={{ marginTop: '0.6rem' }}>{nb.data.nodes.length} files within two hops</p>
+                    <ul>{nb.data.nodes.map((n: any) => <li key={n.id}>{n.path}</li>)}</ul>
+                  </>
+                ) : <p className="tiny" style={{ marginTop: '0.6rem' }}>No neighbourhood data.</p>}
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ImpactView({ id }: { id: string }) {
+  const files = useQuery({ queryKey: ['files', id], queryFn: () => api(`/api/v1/repositories/${id}/files?page_size=500`) });
+  const [fid, setFid] = useState('');
+  const m = useMutation({ mutationFn: () => api(`/api/v1/repositories/${id}/files/${fid}/impact`, { method: 'POST' }) });
+  const b = m.data?.score_breakdown;
+  return (
+    <div className="impact">
+      <p className="kicker">Reverse traversal</p>
+      <h2 className="repo-title" style={{ fontSize: '2.2rem' }}>Impact</h2>
+      <p className="lede" style={{ marginTop: '0.7rem' }}>
+        Walk upstream from one file. The score is a published heuristic — 0.4 direct dependents, 0.4 transitive reach, 0.2 centrality — not a probability that something is wrong.
+      </p>
+      <div className="row" style={{ maxWidth: '40rem' }}>
+        <select className="field" value={fid} onChange={e => setFid(e.target.value)}>
+          <option value="">Select a file…</option>
+          {(files.data?.files || []).map((f: FileItem) => <option key={f.id} value={f.id}>{f.path}</option>)}
+        </select>
+        <button className="btn" disabled={!fid || m.isPending} onClick={() => m.mutate()}>{m.isPending ? 'Walking…' : 'Analyse impact'}</button>
+      </div>
+      {m.isError && <p className="err">{(m.error as Error).message}</p>}
+      {m.data && (
+        <div>
+          <div className="score-row">
+            <article>
+              <div className="l">Impact score</div>
+              <div className="score">{m.data.impact_score}</div>
+            </article>
+            <article>
+              <div className="l">Affected files</div>
+              <div className="n">{m.data.affected_count}</div>
+            </article>
+            <article>
+              <div className="l">Direct dependents</div>
+              <div className="n">{m.data.direct_dependents.length}</div>
+            </article>
+          </div>
+          {b && (
+            <div className="breakdown">
+              <div><div className="l">Direct · {b.weights?.direct}</div><strong>{b.direct_dependents_normalized}</strong></div>
+              <div><div className="l">Transitive · {b.weights?.transitive}</div><strong>{b.transitive_normalized}</strong></div>
+              <div><div className="l">Centrality · {b.weights?.centrality}</div><strong>{b.centrality_normalized}</strong></div>
+            </div>
+          )}
+          <div className="why">
+            <h4>Why each file is included</h4>
+            {m.data.explanations.map((e: any) => (
+              <p key={e.path}><span className="mono">{e.path}</span> <span className="soft">(depth {e.depth})</span> — {e.reason}</p>
+            ))}
+          </div>
+          {!!m.data.suggested_tests?.length && (
+            <div className="why">
+              <h4>Suggested tests to run</h4>
+              <p className="mono" style={{ color: 'var(--moss)' }}>{m.data.suggested_tests.join(', ')}</p>
+            </div>
+          )}
+          {!m.data.affected_count && <p className="soft" style={{ marginTop: '1rem' }}>Nothing depends on this file within the detected internal imports.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChatView({ id }: { id: string }) {
+  const [msgs, setMsgs] = useState<any[]>([]);
+  const [q, setQ] = useState('');
+  const [sess, setSess] = useState<string | undefined>();
+  const m = useMutation({
+    mutationFn: async () => api(`/api/v1/repositories/${id}/chat`, { method: 'POST', body: j({ message: q, session_id: sess }) }),
+    onSuccess: (d: any) => {
+      setSess(d.session_id);
+      setMsgs(x => [...x, { role: 'user', content: q }, { role: 'assistant', content: d.content, citations: d.citations }]);
+      setQ('');
+    },
+  });
+  return (
+    <div className="split" style={{ marginTop: '1.1rem' }}>
+      <div className="thread">
+        <div className="thread-body">
+          {!msgs.length && (
+            <div className="letter">
+              <div className="who">Atlas</div>
+              <p className="soft">Ask about this repository. “Which files depend on pkg/models.py?” or “What does this repository do?” Answers stay inside retrieved code and name their sources. If the evidence is thin, the reply says so.</p>
+            </div>
+          )}
+          {msgs.map((x, i) => (
+            <div key={i} className={`letter ${x.role === 'user' ? 'you' : ''}`}>
+              <div className="who">{x.role === 'user' ? 'You' : 'Atlas'}</div>
+              <p>{x.content}</p>
+              {x.citations?.map((c: any, ci: number) => (
+                <Link key={ci} to={`/app/${id}`} className="cite">{c.path}{c.line_start ? ` :${c.line_start}–${c.line_end}` : ''}</Link>
+              ))}
+            </div>
+          ))}
+          {m.isPending && <p className="wait">Composing from the retrieved passages…</p>}
+          {m.isError && <p className="err">{(m.error as Error).message}</p>}
+        </div>
+        <form className="composer" onSubmit={e => { e.preventDefault(); if (q.trim()) m.mutate(); }}>
+          <input className="field" value={q} onChange={e => setQ(e.target.value)} placeholder="Ask about this codebase…" />
+          <button className="btn" disabled={m.isPending}>Ask</button>
+        </form>
+      </div>
+      <aside className="side note">
+        <p className="kicker">How an answer is made</p>
+        <h3>Grounding</h3>
+        <p>Retrieval uses code chunks and embeddings, file profiles, and the deterministic dependency graph. Citations are files and line ranges already in the repository. Insufficient evidence is reported as such.</p>
+      </aside>
+    </div>
+  );
+}
+
+function ReportView({ id }: { id: string }) {
+  const q = useQuery({ queryKey: ['report', id], queryFn: () => api(`/api/v1/repositories/${id}/report`) });
+  if (q.isLoading) return <p className="wait">Setting the report in type…</p>;
+  if (q.isError) return <p className="err">{(q.error as Error).message}</p>;
+  const r = q.data;
+  const download = () => {
+    const a = document.createElement('a');
+    a.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(r, null, 2));
+    a.download = 'architecture-report.json';
+    a.click();
+  };
+  const pairs = (obj: Record<string, unknown> | undefined) => Object.entries(obj || {}).map(([k, v]) => `${k}: ${v}`).join(' · ');
+  return (
+    <div style={{ marginTop: '1.15rem' }}>
+      <div className="page-head">
+        <div>
+          <p className="kicker">Architecture report</p>
+          <h2 className="repo-title">{r.repository}</h2>
+        </div>
+        <button className="btn-line" onClick={download}>Export JSON</button>
+      </div>
+      <p className="report-lead">{r.overview}</p>
+      <div className="facts">
+        <p><strong>Languages</strong> {pairs(r.language_distribution) || '—'}</p>
+        <p><strong>Directories</strong> {pairs(r.directory_structure) || '—'}</p>
+        <p><strong>Roles</strong> {pairs(r.architectural_roles) || '—'}</p>
+      </div>
+      <div className="two">
+        <section className="panel">
+          <h3>Hotspots</h3>
+          <p className="tiny soft">Files most other files depend on.</p>
+          {(r.potential_hotspots || []).map((x: any) => (
+            <div className="hot" key={x.path}><span className="mono">{x.path}</span><span>in {x.in_degree}</span></div>
+          ))}
+          {!r.potential_hotspots?.length && <p className="soft tiny">None recorded.</p>}
+        </section>
+        <section className="panel">
+          <h3>Disconnected</h3>
+          {r.disconnected_components?.length
+            ? r.disconnected_components.map((c: any, i: number) => <p className="mono tiny" key={i} style={{ marginTop: '0.55rem' }}>{c.files.join(', ')}</p>)
+            : <p className="soft tiny">No isolated files.</p>}
+          <h3 style={{ marginTop: '1.2rem' }}>Cycles</h3>
+          <p style={{ marginTop: '0.4rem' }}><span className={`stamp ${r.dependency_statistics.has_cycles ? 'wait' : 'ok'}`}>{r.dependency_statistics.has_cycles ? 'present' : 'none'}</span> <span className="soft tiny">{r.dependency_statistics.has_cycles ? 'The graph contains a cycle.' : 'No cycles in the internal graph.'}</span></p>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="/login" element={<Auth mode="login" />} />
+      <Route path="/register" element={<Auth mode="register" />} />
+      <Route path="/app" element={<Dashboard />} />
+      <Route path="/app/:id/*" element={<RepoLayout />} />
+    </Routes>
+  );
+}
