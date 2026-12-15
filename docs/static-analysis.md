@@ -1,0 +1,5 @@
+# Static analysis
+- Python: stdlib `ast` — imports, relative imports (level), classes/functions/variables with line spans. Syntax errors → file marked `failed`, no fabricated profile.
+- JS/TS: lexical extractor (`parsers.py`) — ESM imports, type-only imports, re-exports, CommonJS `require`, dynamic `import()`, classes/functions/interfaces/exports. Deviation from tree-sitter documented in README (portability); patterns are unit-tested.
+- Resolution: Python dotted/package/`__init__`/src-layout suffix probing, stdlib+site-packages → EXTERNAL. JS/TS: relative, extension probing (incl. `.js`→`.ts`), `/index.*`, `@/*` alias + `src/` fallback, minimal tsconfig `paths`. Unresolved kept as rows with status; externals never become graph nodes.
+- Graph: NetworkX DiGraph A→B = A depends on B. Direct/transitive both directions, depth, in/out degree, betweenness, weakly-connected components, cycle detection. Impact = reverse BFS + 0.4/0.4/0.2 normalized heuristic with per-file path explanations and test-file suggestions.
