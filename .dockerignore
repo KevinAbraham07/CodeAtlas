@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+*.db
+.env
+data
+test_data
+frontend/tsconfig.tsbuildinfo
