@@ -1,0 +1,8 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+body{background:#0b0f14;color:#e6edf3;font-family:Inter,system-ui,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.card{background:#111827;border:1px solid #1f2937;border-radius:12px}
+.btn{background:#2563eb;color:white;padding:.5rem 1rem;border-radius:8px;font-weight:600}
+.btn:hover{background:#1d4ed8}.input{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:.55rem .8rem;width:100%}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#334155;border-radius:4px}
