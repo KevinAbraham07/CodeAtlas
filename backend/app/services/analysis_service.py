@@ -37,6 +37,14 @@ def _alias_map(root: Path):
         except Exception: pass
     return {"@/*":"/*"}
 
+class AnalysisCancelled(Exception):
+    pass
+
+def _check_cancel(db, job):
+    db.refresh(job)
+    if job.status == "cancelled":
+        raise AnalysisCancelled()
+
 def run_analysis(repo_id, job_id):
     db=SessionLocal()
     try:
@@ -57,6 +65,7 @@ def run_analysis(repo_id, job_id):
         old_files=db.query(RepoFile).filter_by(repository_id=repo_id).all()
         for f in old_files: db.delete(f)
         db.commit()
+        _check_cancel(db,job)
         job.stage="indexing files"; job.progress=10; db.commit()
         file_objs={}; paths=[]
         for it in items:
@@ -71,6 +80,7 @@ def run_analysis(repo_id, job_id):
         path_by_id={v[0].id:v[1]["path"] for v in file_objs.values()}
         id_by_path={v[1]["path"]:v[0].id for v in file_objs.values()}
         resolver=Resolver(paths); alias=_alias_map(root)
+        _check_cancel(db,job)
         job.stage="parsing"; job.progress=30; db.commit()
         parsed={}  # path -> ParseResult
         deps_to_add=[]
@@ -88,6 +98,7 @@ def run_analysis(repo_id, job_id):
                 if r.status=="EXTERNAL": f.external_imports.append(imp.specifier)
                 deps_to_add.append((f,imp,r,text))
         db.commit()
+        _check_cancel(db,job)
         job.stage="resolving dependencies"; job.progress=55; db.commit()
         # dedupe edges (source,target,rel)
         seen=set()
@@ -104,6 +115,7 @@ def run_analysis(repo_id, job_id):
         rows=db.query(Dependency).filter_by(repository_id=repo_id).all()
         edges=[(path_by_id[d.source_file_id],path_by_id[d.target_file_id],d.relationship_type) for d in rows if d.target_file_id in path_by_id]
         g=build_graph(paths,edges)
+        _check_cancel(db,job)
         job.stage="generating file profiles"; job.progress=75; db.commit()
         deps_map={}
         for d in rows:
@@ -119,46 +131,89 @@ def run_analysis(repo_id, job_id):
         prov=ai_mod.get_provider()
         expected_tag=f"llm:{prov.name}:{prov.model}:{ai_mod.PROMPT_VERSION}" if prov else None
         supported=[p for p in ordered if p in file_objs and file_objs[p][0].is_supported]
-        dep_purposes={}; llm_calls=0
-        for idx,path in enumerate(supported, start=1):
+        dep_purposes={}; llm_calls=0; total=len(supported); done_count=0
+        import threading
+        stop=threading.Event()
+        def _progress():
+            nonlocal done_count; done_count+=1
+            _check_cancel(db,job)
+            job.stage=f"ai profiling {done_count}/{total}"; job.progress=75+int(20*done_count/max(1,total)); db.commit()
+        def _chunks(text):
+            lines=text.splitlines(); specs=[]
+            for start in range(0,max(1,len(lines)),30):
+                chunk="\n".join(lines[start:start+40])
+                if chunk.strip(): specs.append((chunk,start+1,min(len(lines),start+40)))
+                if start+40>=len(lines): break
+            return [(c[0],c[1],c[2],emb) for c,emb in zip(specs, ai_mod.embed_texts([c[0] for c in specs]))]
+        def _persist(path, prof, method, chunks):
+            f=file_objs[path][0]
+            if prof is None:
+                db.add(FileProfile(file_id=f.id,purpose=None,contribution=None,responsibilities=[],architectural_role=None,evidence=[],profile_version="1.0",generation_method=method))
+            else:
+                dep_purposes[path]=prof.purpose
+                db.add(FileProfile(file_id=f.id,purpose=prof.purpose,contribution=prof.contribution,responsibilities=prof.responsibilities,
+                                   architectural_role=prof.architectural_role,evidence=[e.model_dump() if hasattr(e,"model_dump") else e.__dict__ for e in prof.evidence],
+                                   profile_version="2.0" if str(method).startswith("llm:") else "1.0",generation_method=method))
+                f.analysis_status="completed"
+            for chunk,sl,el,emb in chunks or []:
+                db.add(CodeChunk(file_id=f.id,content=chunk,start_line=sl,end_line=el,embedding=emb))
+            db.commit()
+        llm_tasks=[]
+        for path in supported:
             f,it=file_objs[path]
-            job.stage=f"ai profiling {idx}/{len(supported)}"; job.progress=75+int(20*idx/max(1,len(supported))); db.commit()
             if f.analysis_status=="failed":
-                db.add(FileProfile(file_id=f.id,purpose=None,contribution=None,responsibilities=[],architectural_role=None,evidence=[],profile_version="1.0",generation_method="failed"))
-                db.commit(); continue
+                _persist(path,None,"failed",[]); _progress(); continue
             if path not in parsed:
-                db.add(FileProfile(file_id=f.id,purpose=None,contribution=None,responsibilities=[],architectural_role=None,evidence=[],profile_version="1.0",generation_method="skipped-large"))
-                db.commit(); continue
+                _persist(path,None,"skipped-large",[]); _progress(); continue
             text=_read(it["abs"]); res=parsed[path]
-            dependents=sorted(g.predecessors(path)) if path in g else []
             cached=profile_cache.get(path)
             if cached and expected_tag and cached[0]==f.content_hash and cached[1].generation_method==expected_tag:
                 oldp=cached[1]
                 prof=ai_mod.FileProfileOut(purpose=oldp.purpose or "",contribution=oldp.contribution or "",responsibilities=oldp.responsibilities or [],
                                            architectural_role=oldp.architectural_role or "Module",
-                                           evidence=[ai_mod.Evidence(**e) for e in (oldp.evidence or [])]); method=expected_tag+"-cached"
-            elif prov is not None and Settings.AI_MAX_FILES and llm_calls>=Settings.AI_MAX_FILES:
-                prof=ai_mod.deterministic_profile(path,f.language,res.symbols,deps_map.get(f.id,[]),_docstring(text) or ai_mod.extract_leading_comment(text,f.language)); method="deterministic-cap"
-            else:
-                if prov is not None: llm_calls+=1
+                                           evidence=[ai_mod.Evidence(**e) for e in (oldp.evidence or [])])
+                _persist(path,prof,expected_tag+"-cached",_chunks(text)); _progress(); continue
+            if prov is not None and Settings.AI_MAX_FILES and llm_calls>=Settings.AI_MAX_FILES:
+                prof=ai_mod.deterministic_profile(path,f.language,res.symbols,deps_map.get(f.id,[]),_docstring(text) or ai_mod.extract_leading_comment(text,f.language))
+                _persist(path,prof,"deterministic-cap",_chunks(text)); _progress(); continue
+            if prov is not None: llm_calls+=1
+            llm_tasks.append((path,text,res))
+        if llm_tasks:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            def _work(task):
+                path,text,res=task; f,it=file_objs[path]
+                if stop.is_set():
+                    prof=ai_mod.deterministic_profile(path,f.language,res.symbols,deps_map.get(f.id,[]),_docstring(text) or ai_mod.extract_leading_comment(text,f.language))
+                    return path,prof,"deterministic-circuit",_chunks(text)
                 prof,method=ai_mod.maybe_llm_profile(path,f.language,text,res.symbols,deps_map.get(f.id,[]),
-                    docstring=_docstring(text),dependents=dependents,dep_purposes=dep_purposes,provider=prov)
-            dep_purposes[path]=prof.purpose
-            db.add(FileProfile(file_id=f.id,purpose=prof.purpose,contribution=prof.contribution,responsibilities=prof.responsibilities,
-                               architectural_role=prof.architectural_role,evidence=[e.model_dump() if hasattr(e,"model_dump") else e.__dict__ for e in prof.evidence],
-                               profile_version="2.0" if str(method).startswith("llm:") else "1.0",generation_method=method))
-            f.analysis_status="completed"
-            # chunks (40 lines, 30 stride) with batched embeddings
-            lines=text.splitlines(); chunk_specs=[]
-            for start in range(0,max(1,len(lines)),30):
-                chunk="\n".join(lines[start:start+40])
-                if chunk.strip(): chunk_specs.append((chunk,start+1,min(len(lines),start+40)))
-                if start+40>=len(lines): break
-            for (chunk,sl,el),emb in zip(chunk_specs, ai_mod.embed_texts([c[0] for c in chunk_specs])):
-                db.add(CodeChunk(file_id=f.id,content=chunk,start_line=sl,end_line=el,embedding=emb))
-            db.commit()
+                    docstring=_docstring(text),dependents=sorted(g.predecessors(path)) if path in g else [],
+                    dep_purposes=dict(dep_purposes),provider=prov)
+                return path,prof,method,_chunks(text)
+            consec_fail=0
+            ex=ThreadPoolExecutor(max_workers=max(1,Settings.AI_PROFILE_WORKERS))
+            try:
+                for fut in as_completed([ex.submit(_work,t) for t in llm_tasks]):
+                    path,prof,method,chunks=fut.result()
+                    _persist(path,prof,method,chunks); _progress()
+                    if method=="deterministic-fallback":
+                        consec_fail+=1
+                        if consec_fail>=5: stop.set()  # circuit breaker: stop burning quota/time, finish deterministically
+                    elif str(method).startswith("llm:"):
+                        consec_fail=0
+            except AnalysisCancelled:
+                stop.set(); ex.shutdown(wait=False, cancel_futures=True); raise
+            ex.shutdown(wait=True)
         job.stage="done"; job.progress=100; job.status="completed"; job.completed_at=now(); repo.status="completed"; repo.error=None
         db.commit()
+    except AnalysisCancelled:
+        db.rollback()
+        try:
+            job=db.query(AnalysisJob).filter_by(id=job_id).first(); repo=db.query(Repository).filter_by(id=repo_id).first()
+            if job: job.status="cancelled"; job.stage="cancelled"; job.completed_at=now()
+            if repo: repo.status="failed"; repo.error="Analysis cancelled by user"
+            db.commit()
+        except Exception: pass
+        return
     except Exception as e:
         db.rollback()
         try:

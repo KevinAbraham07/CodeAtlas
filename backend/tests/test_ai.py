@@ -51,12 +51,13 @@ def test_groq_provider_retries_on_429(monkeypatch):
         assert url == "https://api.groq.com/openai/v1/chat/completions"
         assert payload["model"] == "openai/gpt-oss-20b"
         assert payload["response_format"]["json_schema"]["strict"] is True
+        assert payload["reasoning_effort"] == "low"
         calls["n"] += 1
         if calls["n"] == 1: return FakeResp(429)
         return FakeResp(200, {"choices": [{"message": {"content": '{"purpose":"p","contribution":"c","responsibilities":[],"architectural_role":"Module","evidence":[]}'}}]})
     monkeypatch.setattr(ai, "_http_post", fake_post)
     monkeypatch.setattr(ai, "_sleep", lambda s: None)
-    prov = ai.OpenAICompatibleProvider("groq", Settings.GROQ_BASE_URL, "test-key", "openai/gpt-oss-20b")
+    prov = ai.OpenAICompatibleProvider("groq", Settings.GROQ_BASE_URL, "test-key", "openai/gpt-oss-20b", reasoning_effort="low")
     data = prov.complete_json("sys", "user", "file_profile", ai.PROFILE_SCHEMA)
     assert data["purpose"] == "p" and calls["n"] == 2
 

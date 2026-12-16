@@ -165,6 +165,18 @@ def reanalyze(repo_id: str, background: BackgroundTasks, user=Depends(get_user),
     if not r.storage_path or not Path(r.storage_path).exists(): raise HTTPException(409,"Repository files not available for re-analysis")
     job=enqueue(repo_id,background,db); return {"job_id":job.id,"status":job.status}
 
+@app.post("/api/v1/jobs/{job_id}/stop")
+def stop_job(job_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
+    """Cooperatively cancel a running analysis: flags the job; the worker
+    checks between stages/files and aborts (see analysis_service._check_cancel)."""
+    j=db.query(AnalysisJob).filter_by(id=job_id).first()
+    if not j: raise HTTPException(404,"Job not found")
+    get_repo(db,j.repository_id,user)  # ownership
+    if j.status not in ("queued","processing"):
+        raise HTTPException(409,f"Job is {j.status}; only queued/processing jobs can be stopped")
+    j.status="cancelled"; j.stage="cancelling"; j.completed_at=now(); db.commit()
+    return {"id":j.id,"repository_id":j.repository_id,"status":j.status}
+
 @app.get("/api/v1/jobs/{job_id}")
 def job_status(job_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
     j=db.query(AnalysisJob).filter_by(id=job_id).first()

@@ -61,6 +61,9 @@ def test_full_flow(client):
     assert rep.status_code==200 and "most_depended_upon" in rep.json()
     ai_st=client.get("/api/v1/ai/status",headers=h)
     assert ai_st.status_code==200 and ai_st.json()["configured"] is False  # AI_PROVIDER=none in tests
+    # stop on a completed job conflicts; unknown job 404s
+    assert client.post(f"/api/v1/jobs/{job}/stop",headers=h).status_code==409
+    assert client.post("/api/v1/jobs/nonexistent-id/stop",headers=h).status_code==404
     assert client.delete(f"/api/v1/repositories/{repo}",headers=h).status_code==200
 
 def test_traversal_upload_rejected(client):

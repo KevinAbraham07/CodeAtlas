@@ -45,6 +45,15 @@ Real environment variables take precedence over `.env`. Check status anytime at
 Retry policy: up to `AI_MAX_RETRIES` attempts with exponential backoff honouring
 `Retry-After` on 429/5xx and network errors. Exhaustion → deterministic fallback for that file.
 
+## Speed knobs
+Profile generation runs in parallel (`AI_PROFILE_WORKERS`, default 4), with `reasoning_effort=low`
+for GPT-OSS models, a 6000-char context budget (`AI_CONTEXT_CHARS`), and only
+`AI_PROFILE_RETRIES` (default 2) attempts per file before fallback. A circuit breaker stops
+LLM calls for the rest of a job after 5 consecutive provider failures (remaining files finish
+deterministically as `deterministic-circuit`). Set `GROQ_RPM`/`GROQ_TPM` from your Groq
+console limits to pace requests proactively instead of reacting to 429s. Avoid running two
+analyses concurrently against the same API key — they share one quota.
+
 ## Chat
 Hybrid retrieval (embedding cosine + identifier-overlap boost) over symbol-window chunks,
 deterministic graph answers for dependency questions, last-6-turn history, and path

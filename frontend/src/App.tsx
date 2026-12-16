@@ -245,7 +245,7 @@ function RepoLayout() {
   const { data: analysis } = useQuery({
     queryKey: ['analysis', id],
     queryFn: () => api(`/api/v1/repositories/${id}/analysis`),
-    refetchInterval: (q: any) => (q.state.data?.status === 'completed' ? false : 3000),
+    refetchInterval: (q: any) => { const d = q.state.data; const j = d?.jobs?.[0]; return (d?.status === 'completed' || d?.status === 'failed' || !j || ['completed', 'failed', 'cancelled'].includes(j.status)) ? false : 3000; },
   });
   const job = analysis?.jobs?.[0];
   const qc = useQueryClient();
@@ -253,7 +253,11 @@ function RepoLayout() {
     mutationFn: () => api(`/api/v1/repositories/${id}/analyze`, { method: 'POST' }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['analysis', id] }); qc.invalidateQueries({ queryKey: ['repo', id] }); },
   });
-  const busy = reanalyse.isPending || (!!job && job.status !== 'completed' && job.status !== 'failed');
+  const busy = reanalyse.isPending || (!!job && job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled');
+  const stop = useMutation({
+    mutationFn: () => api(`/api/v1/jobs/${job.id}/stop`, { method: 'POST' }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['analysis', id] }); qc.invalidateQueries({ queryKey: ['repo', id] }); },
+  });
   const tabs: [string, string][] = [['', 'Explorer'], ['graph', 'Graph'], ['impact', 'Impact'], ['chat', 'Assistant'], ['report', 'Report']];
   return (
     <Shell>
@@ -268,9 +272,16 @@ function RepoLayout() {
           </p>
           {reanalyse.isError && <p className="err">Re-analysis failed to start: {(reanalyse.error as Error).message}</p>}
         </div>
-        <button className="btn-line" disabled={busy} onClick={() => reanalyse.mutate()} title={busy ? 'Analysis already running' : 'Re-run static analysis and regenerate AI profiles'}>
-          {busy ? 'Analysing…' : '↻ Re-analyse'}
-        </button>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          {busy && job && (
+            <button className="btn-line" disabled={stop.isPending} onClick={() => stop.mutate()} style={{ color: 'var(--rust)', borderColor: 'var(--rust)' }} title="Stop this analysis (completed profiles are kept in cache)">
+              {stop.isPending ? 'Stopping…' : '■ Stop analysis'}
+            </button>
+          )}
+          <button className="btn-line" disabled={busy} onClick={() => reanalyse.mutate()} title={busy ? 'Analysis already running' : 'Re-run static analysis and regenerate AI profiles'}>
+            {busy ? 'Analysing…' : '↻ Re-analyse'}
+          </button>
+        </div>
       </div>
       <nav className="tabs">
         {tabs.map(([s, l]) => (

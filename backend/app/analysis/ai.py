@@ -102,38 +102,65 @@ def _retry_after(resp):
     except Exception: return None
 
 # ------------------------------------------------------------------ providers
+class RateLimiter:
+    """Sliding-window RPM/TPM limiter (0 disables a dimension)."""
+    def __init__(self, rpm=0, tpm=0):
+        import threading
+        self.rpm = rpm; self.tpm = tpm; self._lock = threading.Lock()
+        self._calls = []  # (ts, tokens)
+    def acquire(self, est_tokens=1000):
+        if not self.rpm and not self.tpm: return
+        while True:
+            wait = 0.0; now = time.time()
+            with self._lock:
+                self._calls = [(t, tok) for t, tok in self._calls if now - t < 60]
+                if self.rpm and len(self._calls) >= self.rpm:
+                    wait = max(wait, 60 - (now - self._calls[0][0]) + 0.05)
+                if self.tpm and sum(tok for _, tok in self._calls) + est_tokens > self.tpm:
+                    wait = max(wait, 60 - (now - self._calls[0][0]) + 0.05) if self._calls else 1.0
+                if wait <= 0: self._calls.append((now, est_tokens)); return
+            _sleep(min(wait, 30.0))
+
 class OpenAICompatibleProvider:
     """Groq (https://api.groq.com/openai/v1) and OpenAI share this API shape."""
-    def __init__(self, name, base_url, api_key, model, chat_model=None, strict=True):
+    def __init__(self, name, base_url, api_key, model, chat_model=None, strict=True, reasoning_effort=None, limiter=None):
         self.name = name; self.base_url = base_url.rstrip("/"); self.api_key = api_key
         self.model = model; self.chat_model = chat_model or model; self.strict = strict
-    def _post(self, path, payload):
+        self.reasoning_effort = reasoning_effort; self.limiter = limiter
+    def _post(self, path, payload, retries=None, max_wait=30, est_tokens=1000):
+        if self.limiter: self.limiter.acquire(est_tokens)
         url = f"{self.base_url}{path}"
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        attempts = max(1, retries if retries is not None else Settings.AI_MAX_RETRIES)
         last = None
-        for attempt in range(max(1, Settings.AI_MAX_RETRIES)):
+        for attempt in range(attempts):
             try:
                 resp = _http_post(url, headers, payload, Settings.AI_TIMEOUT)
                 if resp.status_code == 429 or resp.status_code >= 500:
-                    wait = _retry_after(resp) or min(2 ** attempt, 30)
-                    _sleep(wait + random.uniform(0, 0.5)); continue
+                    wait = _retry_after(resp) or min(2 ** attempt, max_wait)
+                    _sleep(min(wait, max_wait) + random.uniform(0, 0.5)); continue
                 resp.raise_for_status()
                 return resp.json()
             except Exception as e:  # network errors: retry with backoff
                 last = e
-                if attempt + 1 >= max(1, Settings.AI_MAX_RETRIES): raise
-                _sleep(min(2 ** attempt, 30))
+                if attempt + 1 >= attempts: raise
+                _sleep(min(2 ** attempt, max_wait))
         raise RuntimeError(last or "provider request failed")
-    def complete_json(self, system, user, schema_name, schema, model=None):
-        payload = {"model": model or self.model,
+    def complete_json(self, system, user, schema_name, schema, model=None, retries=None, reasoning_effort=None):
+        use_model = model or self.model
+        payload = {"model": use_model,
                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                   "temperature": 0.2}
+                   "temperature": 0.2,
+                   "max_tokens": 1200}
+        effort = reasoning_effort if reasoning_effort is not None else self.reasoning_effort
+        if effort and "gpt-oss" in use_model: payload["reasoning_effort"] = effort
         if self.strict:
             payload["response_format"] = {"type": "json_schema",
                 "json_schema": {"name": schema_name, "strict": True, "schema": schema}}
         else:
             payload["response_format"] = {"type": "json_object"}
-        data = self._post("/chat/completions", payload)
+        est = len(system) // 4 + len(user) // 4 + 400
+        data = self._post("/chat/completions", payload, retries=retries, max_wait=8 if retries else 30, est_tokens=est)
         content = data["choices"][0]["message"]["content"]
         return json.loads(content)
     def chat(self, messages, model=None):
@@ -161,7 +188,7 @@ class GeminiProvider:
                 if attempt + 1 >= max(1, Settings.AI_MAX_RETRIES): raise
                 _sleep(min(2 ** attempt, 30))
         raise RuntimeError(str(last))
-    def complete_json(self, system, user, schema_name, schema, model=None):
+    def complete_json(self, system, user, schema_name, schema, model=None, **kw):
         return json.loads(self._call(f"{system}\nReturn JSON only matching this schema: {json.dumps(schema)}\n{user}"))
     def chat(self, messages, model=None):
         prompt = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
@@ -171,7 +198,7 @@ class FakeProvider:
     """Deterministic offline provider for tests/demos. Parses the symbol list
     out of our own prompt so evidence validation exercises the real path."""
     name = "fake"; model = "fake-1"; chat_model = "fake-1"
-    def complete_json(self, system, user, schema_name, schema, model=None):
+    def complete_json(self, system, user, schema_name, schema, model=None, **kw):
         if schema_name == "file_profile":
             m = re.search(r"Symbols:\s*\[([^\]]*)\]", user)
             names = re.findall(r"'([^']+)'", m.group(1)) if m else []
@@ -188,8 +215,10 @@ class FakeProvider:
 def get_provider():
     p = Settings.AI_PROVIDER
     if p == "groq" and Settings.GROQ_API_KEY:
+        limiter = RateLimiter(Settings.GROQ_RPM, Settings.GROQ_TPM) if (Settings.GROQ_RPM or Settings.GROQ_TPM) else None
         return OpenAICompatibleProvider("groq", Settings.GROQ_BASE_URL, Settings.GROQ_API_KEY,
-                                        Settings.GROQ_MODEL, Settings.GROQ_CHAT_MODEL, strict=True)
+                                        Settings.GROQ_MODEL, Settings.GROQ_CHAT_MODEL, strict=True,
+                                        reasoning_effort=Settings.GROQ_REASONING_EFFORT or None, limiter=limiter)
     if p == "openai" and Settings.OPENAI_API_KEY:
         return OpenAICompatibleProvider("openai", "https://api.openai.com/v1", Settings.OPENAI_API_KEY,
                                         Settings.OPENAI_MODEL, Settings.OPENAI_MODEL, strict=True)
@@ -259,7 +288,8 @@ def deterministic_profile(path, lang, symbols, deps_paths, docstring=""):
                           architectural_role=role, evidence=evidence)
 
 # ------------------------------------------------------------- context builder
-def build_file_context(path, lang, text, symbols, deps_paths, dependents=None, dep_purposes=None, max_chars=12000):
+def build_file_context(path, lang, text, symbols, deps_paths, dependents=None, dep_purposes=None, max_chars=None):
+    if max_chars is None: max_chars = Settings.AI_CONTEXT_CHARS
     lines = text.splitlines()
     parts = [f"File: {path}  Language: {lang}",
              f"Symbols: {[s.name for s in symbols]}",
@@ -270,11 +300,11 @@ def build_file_context(path, lang, text, symbols, deps_paths, dependents=None, d
         if known: parts.append("What those dependencies do: " + "; ".join(f"{k}: {v[:200]}" for k, v in known.items()))
     body = []
     budget = max_chars
-    for s in symbols[:14]:
+    for s in symbols[:10]:
         start = max(0, (s.line or 1) - 1); end = (s.end_line or s.line or start + 1)
-        snippet = "\n".join(lines[start:min(end, start + 30)])
-        if len(snippet) > 1800: snippet = snippet[:1800]
-        block = f"--- {s.kind} {s.name} (lines {start+1}-{min(end, start+30)}) ---\n{snippet}"
+        snippet = "\n".join(lines[start:min(end, start + 18)])
+        if len(snippet) > 1200: snippet = snippet[:1200]
+        block = f"--- {s.kind} {s.name} (lines {start+1}-{min(end, start+18)}) ---\n{snippet}"
         if len(block) > budget: break
         body.append(block); budget -= len(block)
     if not body and lines:  # no symbols: use the head of the file
@@ -307,7 +337,8 @@ def maybe_llm_profile(path, lang, source, symbols, deps_paths, docstring="", dep
               "Ground every claim in the symbols shown. Evidence source_symbol must be one of the listed Symbols.")
     user = build_file_context(path, lang, source, symbols, deps_paths, dependents, dep_purposes)
     try:
-        data = prov.complete_json(system, user, "file_profile", PROFILE_SCHEMA)
+        data = prov.complete_json(system, user, "file_profile", PROFILE_SCHEMA,
+                                  retries=Settings.AI_PROFILE_RETRIES, reasoning_effort="low")
         prof = validate_profile(FileProfileOut(**data), symbols)
         if not prof.evidence: prof.evidence = det.evidence
         return prof, f"llm:{prov.name}:{prov.model}:{PROMPT_VERSION}"

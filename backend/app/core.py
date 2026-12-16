@@ -35,6 +35,12 @@ class Settings:
     GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
     AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "60"))
     AI_MAX_RETRIES = int(os.getenv("AI_MAX_RETRIES", "3"))
+    AI_PROFILE_RETRIES = int(os.getenv("AI_PROFILE_RETRIES", "2"))  # attempts per file (fallback is cheap)
+    AI_PROFILE_WORKERS = int(os.getenv("AI_PROFILE_WORKERS", "4"))
+    AI_CONTEXT_CHARS = int(os.getenv("AI_CONTEXT_CHARS", "6000"))
+    GROQ_REASONING_EFFORT = os.getenv("GROQ_REASONING_EFFORT", "low")  # low|medium|high|"" for gpt-oss
+    GROQ_RPM = int(os.getenv("GROQ_RPM", "0"))  # 0 = off; set from your Groq console limits
+    GROQ_TPM = int(os.getenv("GROQ_TPM", "0"))
     AI_MAX_FILES = int(os.getenv("AI_MAX_FILES", "0"))  # 0 = unlimited LLM profile calls per analysis
     AI_PROMPT_VERSION = os.getenv("AI_PROMPT_VERSION", "v2")
     MAX_UPLOAD = int(os.getenv("MAX_UPLOAD_BYTES", "52428800"))
