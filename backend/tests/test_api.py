@@ -59,6 +59,8 @@ def test_full_flow(client):
     assert client.get(f"/api/v1/repositories/{repo}",headers=h2).status_code==404
     rep=client.get(f"/api/v1/repositories/{repo}/report",headers=h)
     assert rep.status_code==200 and "most_depended_upon" in rep.json()
+    ai_st=client.get("/api/v1/ai/status",headers=h)
+    assert ai_st.status_code==200 and ai_st.json()["configured"] is False  # AI_PROVIDER=none in tests
     assert client.delete(f"/api/v1/repositories/{repo}",headers=h).status_code==200
 
 def test_traversal_upload_rejected(client):

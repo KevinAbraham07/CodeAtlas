@@ -281,14 +281,19 @@ def chat(repo_id: str, body: ChatIn, req: Request, user=Depends(get_user), db: S
         if not sess: raise HTTPException(404,"Chat session not found")
     else:
         sess=ChatSession(repository_id=repo_id,user_id=user.id); db.add(sess); db.commit(); db.refresh(sess)
+    prior=[{"role":m.role,"content":m.content} for m in sorted(sess.messages,key=lambda x:x.created_at)][-6:]
     db.add(ChatMessage(session_id=sess.id,role="user",content=body.message)); db.commit()
-    # retrieval: embeddings over chunks + profile keyword fallback
-    qemb=ai_mod.embed_text(body.message)
+    # hybrid retrieval: embedding cosine + identifier/keyword overlap boost
+    qemb=ai_mod.embed_texts([body.message])[0]
+    qtoks=set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", body.message.lower()))
     chunks=db.query(CodeChunk).join(RepoFile).filter(RepoFile.repository_id==repo_id).all()
     scored=[]
     for c in chunks:
         s=ai_mod.cosine(qemb,c.embedding or [])
-        if s>0: scored.append((s,c))
+        toks=set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", c.content.lower()))
+        overlap=len(qtoks & toks)/len(qtoks) if qtoks else 0
+        final=s+0.3*overlap
+        if final>0: scored.append((final,c))
     scored.sort(key=lambda x:-x[0]); top=scored[:6]
     # graph-aware: if question asks dependents/dependencies, resolve by named file
     files=db.query(RepoFile).filter_by(repository_id=repo_id).all(); path2f={f.path:f for f in files}
@@ -306,7 +311,8 @@ def chat(repo_id: str, body: ChatIn, req: Request, user=Depends(get_user), db: S
         if f: citations.append({"file_id":f.id,"path":f.path,"line_start":c.start_line,"line_end":c.end_line,"score":round(s,4)})
     citations=sorted({json.dumps(c,sort_keys=True):c for c in citations}.values(), key=lambda c:(c["path"],c.get("line_start") or 0))
     context="\n".join([f"[{c.file.path} lines {c.start_line}-{c.end_line}]\n{redact(c.content[:1500])}" for _,c in top])
-    llm=ai_mod.maybe_llm_answer(body.message, context+extra)
+    allowed={c["path"] for c in citations} | {f.path for f in named}
+    llm=ai_mod.maybe_llm_answer(body.message, context+extra, history=prior, allowed_paths=allowed)
     if llm:
         answer=llm
     elif not top and not extra:
@@ -335,6 +341,10 @@ def get_session(session_id: str, user=Depends(get_user), db: Session=Depends(get
     s=db.query(ChatSession).filter_by(id=session_id,user_id=user.id).first()
     if not s: raise HTTPException(404,"Session not found")
     return {"id":s.id,"repository_id":s.repository_id,"messages":[{"id":m.id,"role":m.role,"content":m.content,"citations":m.citations or [],"created_at":m.created_at.isoformat() if m.created_at else None} for m in sorted(s.messages,key=lambda x:x.created_at)]}
+
+@app.get("/api/v1/ai/status")
+def ai_status(user=Depends(get_user)):
+    return ai_mod.provider_status()
 
 @app.get("/api/v1/repositories/{repo_id}/report")
 def report(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):

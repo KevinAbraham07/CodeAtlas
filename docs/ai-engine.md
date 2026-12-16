@@ -1,0 +1,58 @@
+# AI Engine
+
+Provider abstraction in `backend/app/analysis/ai.py`. The LLM never creates dependencies;
+it only interprets parser/graph facts. Every failure path falls back to deterministic profiles
+and local hashing embeddings, and analysis still completes.
+
+## Providers (`AI_PROVIDER`)
+| Provider | Transport | Default model | Structured output |
+|---|---|---|---|
+| `groq` (recommended) | `https://api.groq.com/openai/v1` (OpenAI-compatible) | `openai/gpt-oss-20b` profiles, `GROQ_CHAT_MODEL` for chat | Strict JSON-schema mode (gpt-oss-20b/120b support it) |
+| `openai` | OpenAI API | `gpt-4o-mini` | Strict JSON-schema |
+| `gemini` | Gemini API | `gemini-1.5-flash` | JSON mode + Pydantic validation |
+| `fake` | Offline deterministic stub | — | Tests/demos only |
+| `none` (default) | — | — | Deterministic fallback profiles |
+
+Groq has no embeddings endpoint, so embeddings are OpenAI (`OPENAI_EMBED_MODEL`) when an
+OpenAI key is configured, otherwise local 256-dim hashing. Chunk and query embeddings always
+use the same embedder; cosine returns 0 on dimension mismatch.
+
+## Configuration
+Copy `.env.example` to `.env` (repo root or `backend/.env` both load) and set e.g.:
+```
+AI_PROVIDER=groq
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=openai/gpt-oss-20b
+GROQ_CHAT_MODEL=openai/gpt-oss-120b
+```
+Real environment variables take precedence over `.env`. Check status anytime at
+`GET /api/v1/ai/status` (shows provider/models, never keys).
+
+## Profile generation (v2 prompt)
+1. Graph built first (existing pipeline). Profiles generated in dependency order
+   (condensation topological order, leaves first) so explanations can reference what
+   dependencies actually do.
+2. Context per file: symbol list, resolved deps, dependents, dependency purposes,
+   symbol-sliced source (12k char budget) between untrusted-data delimiters.
+3. Output validated: evidence symbols must exist in the parser output and line ranges
+   are clamped to real symbol spans; hallucinated evidence is dropped.
+4. Cached across re-analyses by `content_hash + llm:{provider}:{model}:{prompt_version}`
+   — unchanged files are never re-billed. `AI_MAX_FILES` caps LLM calls per analysis
+   (0 = unlimited); files beyond the cap use deterministic profiles (`deterministic-cap`).
+5. `generation_method` records provenance: `deterministic`, `deterministic-fallback`,
+   `llm:groq:openai/gpt-oss-20b:v2`, `…-cached`, `deterministic-cap`, `failed`, `skipped-large`.
+
+Retry policy: up to `AI_MAX_RETRIES` attempts with exponential backoff honouring
+`Retry-After` on 429/5xx and network errors. Exhaustion → deterministic fallback for that file.
+
+## Chat
+Hybrid retrieval (embedding cosine + identifier-overlap boost) over symbol-window chunks,
+deterministic graph answers for dependency questions, last-6-turn history, and path
+validation: if the model's answer mentions a file path that wasn't retrieved, the answer
+is discarded in favour of the grounded template. Citations are computed server-side from
+retrieved chunks, never from model output.
+
+## Testing
+`AI_PROVIDER=fake` exercises the full pipeline offline. `backend/tests/test_ai.py` covers
+fake-provider profiles, evidence hallucination dropping/clamping, 429 retry behaviour
+(mock transport), unconfigured-Groq detection, and answer-path validation.

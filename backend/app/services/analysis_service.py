@@ -47,6 +47,11 @@ def run_analysis(repo_id, job_id):
         root=Path(repo.storage_path)
         if not root.exists(): raise RuntimeError("Repository storage missing")
         items=discover(root)
+        # LLM profile cache: reuse prior profiles when content+model unchanged (never pay twice)
+        profile_cache={}
+        for old in db.query(RepoFile).filter_by(repository_id=repo_id).all():
+            if old.profile and old.profile.generation_method and old.profile.generation_method.startswith("llm:"):
+                profile_cache[old.path]=(old.content_hash, old.profile)
         # idempotency on retry: clear prior derived data
         db.query(Dependency).filter_by(repository_id=repo_id).delete(synchronize_session=False)
         old_files=db.query(RepoFile).filter_by(repository_id=repo_id).all()
@@ -103,29 +108,55 @@ def run_analysis(repo_id, job_id):
         deps_map={}
         for d in rows:
             if d.target_file_id in path_by_id: deps_map.setdefault(d.source_file_id,[]).append(path_by_id[d.target_file_id])
-        for path,(f,it) in file_objs.items():
-            if not f.is_supported: continue
+        # two-pass ordering: dependencies profiled before dependents (condensation topo, reversed)
+        try:
+            import networkx as nx
+            cond=nx.condensation(g); ordered=[]
+            for cid in reversed(list(nx.topological_sort(cond))):
+                ordered.extend(sorted(cond.nodes[cid]["members"]))
+        except Exception:
+            ordered=sorted(file_objs.keys())
+        prov=ai_mod.get_provider()
+        expected_tag=f"llm:{prov.name}:{prov.model}:{ai_mod.PROMPT_VERSION}" if prov else None
+        supported=[p for p in ordered if p in file_objs and file_objs[p][0].is_supported]
+        dep_purposes={}; llm_calls=0
+        for idx,path in enumerate(supported, start=1):
+            f,it=file_objs[path]
+            job.stage=f"ai profiling {idx}/{len(supported)}"; job.progress=75+int(20*idx/max(1,len(supported))); db.commit()
             if f.analysis_status=="failed":
                 db.add(FileProfile(file_id=f.id,purpose=None,contribution=None,responsibilities=[],architectural_role=None,evidence=[],profile_version="1.0",generation_method="failed"))
-                continue
+                db.commit(); continue
             if path not in parsed:
                 db.add(FileProfile(file_id=f.id,purpose=None,contribution=None,responsibilities=[],architectural_role=None,evidence=[],profile_version="1.0",generation_method="skipped-large"))
-                continue
+                db.commit(); continue
             text=_read(it["abs"]); res=parsed[path]
-            prof,method=ai_mod.maybe_llm_profile(path,f.language,text,res.symbols,deps_map.get(f.id,[]))
-            # deterministic contribution already computed; if docstring present keep LLM purpose else ensure evidence valid
+            dependents=sorted(g.predecessors(path)) if path in g else []
+            cached=profile_cache.get(path)
+            if cached and expected_tag and cached[0]==f.content_hash and cached[1].generation_method==expected_tag:
+                oldp=cached[1]
+                prof=ai_mod.FileProfileOut(purpose=oldp.purpose or "",contribution=oldp.contribution or "",responsibilities=oldp.responsibilities or [],
+                                           architectural_role=oldp.architectural_role or "Module",
+                                           evidence=[ai_mod.Evidence(**e) for e in (oldp.evidence or [])]); method=expected_tag+"-cached"
+            elif prov is not None and Settings.AI_MAX_FILES and llm_calls>=Settings.AI_MAX_FILES:
+                prof=ai_mod.deterministic_profile(path,f.language,res.symbols,deps_map.get(f.id,[]),_docstring(text) or ai_mod.extract_leading_comment(text,f.language)); method="deterministic-cap"
+            else:
+                if prov is not None: llm_calls+=1
+                prof,method=ai_mod.maybe_llm_profile(path,f.language,text,res.symbols,deps_map.get(f.id,[]),
+                    docstring=_docstring(text),dependents=dependents,dep_purposes=dep_purposes,provider=prov)
+            dep_purposes[path]=prof.purpose
             db.add(FileProfile(file_id=f.id,purpose=prof.purpose,contribution=prof.contribution,responsibilities=prof.responsibilities,
                                architectural_role=prof.architectural_role,evidence=[e.model_dump() if hasattr(e,"model_dump") else e.__dict__ for e in prof.evidence],
-                               profile_version="1.0",generation_method=method))
+                               profile_version="2.0" if str(method).startswith("llm:") else "1.0",generation_method=method))
             f.analysis_status="completed"
-            # chunks (40 lines, 10 overlap) with local embeddings
-            lines=text.splitlines()
+            # chunks (40 lines, 30 stride) with batched embeddings
+            lines=text.splitlines(); chunk_specs=[]
             for start in range(0,max(1,len(lines)),30):
                 chunk="\n".join(lines[start:start+40])
-                if not chunk.strip(): continue
-                db.add(CodeChunk(file_id=f.id,content=chunk,start_line=start+1,end_line=min(len(lines),start+40),embedding=ai_mod.embed_text(chunk)))
+                if chunk.strip(): chunk_specs.append((chunk,start+1,min(len(lines),start+40)))
                 if start+40>=len(lines): break
-        db.commit()
+            for (chunk,sl,el),emb in zip(chunk_specs, ai_mod.embed_texts([c[0] for c in chunk_specs])):
+                db.add(CodeChunk(file_id=f.id,content=chunk,start_line=sl,end_line=el,embedding=emb))
+            db.commit()
         job.stage="done"; job.progress=100; job.status="completed"; job.completed_at=now(); repo.status="completed"; repo.error=None
         db.commit()
     except Exception as e:

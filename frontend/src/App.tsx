@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Routes, Route, Link, useParams, useNavigate, NavLink } from 'react-router-dom';
+import { Routes, Route, Link, useParams, useNavigate, NavLink, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ReactFlow, Background, Controls, MiniMap, type Node, type Edge } from '@xyflow/react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
@@ -290,6 +290,14 @@ function DashboardStats({ id }: { id: string }) {
   const st = useQuery({ queryKey: ['stats', id], queryFn: () => api(`/api/v1/repositories/${id}/statistics`), refetchInterval: 3000 });
   const files = useQuery({ queryKey: ['files', id], queryFn: () => api(`/api/v1/repositories/${id}/files?page_size=500`) });
   const [sel, setSel] = useState<FileItem | null>(null);
+  const [params] = useSearchParams();
+  const wantedFile = params.get('file');
+  useEffect(() => {
+    if (wantedFile && files.data?.files && sel?.path !== wantedFile) {
+      const hit = files.data.files.find((f: FileItem) => f.path === wantedFile);
+      if (hit) setSel(hit);
+    }
+  }, [files.data, wantedFile, sel?.path]);
   const [src, setSrc] = useState('');
   const [search, setSearch] = useState('');
   const detail = useQuery({ queryKey: ['file', sel?.id], queryFn: () => api(`/api/v1/repositories/${id}/files/${sel!.id}`), enabled: !!sel });
@@ -575,6 +583,7 @@ function ImpactView({ id }: { id: string }) {
 }
 
 function ChatView({ id }: { id: string }) {
+  const aiStatus = useQuery({ queryKey: ['ai-status'], queryFn: () => api('/api/v1/ai/status') });
   const [msgs, setMsgs] = useState<any[]>([]);
   const [q, setQ] = useState('');
   const [sess, setSess] = useState<string | undefined>();
@@ -601,7 +610,7 @@ function ChatView({ id }: { id: string }) {
               <div className="who">{x.role === 'user' ? 'You' : 'Atlas'}</div>
               <p>{x.content}</p>
               {x.citations?.map((c: any, ci: number) => (
-                <Link key={ci} to={`/app/${id}`} className="cite">{c.path}{c.line_start ? ` :${c.line_start}–${c.line_end}` : ''}</Link>
+                <Link key={ci} to={`/app/${id}?file=${encodeURIComponent(c.path)}`} className="cite">{c.path}{c.line_start ? ` :${c.line_start}–${c.line_end}` : ''}</Link>
               ))}
             </div>
           ))}
@@ -617,6 +626,13 @@ function ChatView({ id }: { id: string }) {
         <p className="kicker">How an answer is made</p>
         <h3>Grounding</h3>
         <p>Retrieval uses code chunks and embeddings, file profiles, and the deterministic dependency graph. Citations are files and line ranges already in the repository. Insufficient evidence is reported as such.</p>
+        <p className="tiny soft" style={{ marginTop: '0.8rem' }}>
+          {aiStatus.data
+            ? aiStatus.data.configured
+              ? <>AI engine: <span className="mono">{aiStatus.data.provider}/{aiStatus.data.chat_model}</span> · embeddings {aiStatus.data.embedding_model}</>
+              : <>AI engine: deterministic fallback (set <span className="mono">AI_PROVIDER=groq</span> + <span className="mono">GROQ_API_KEY</span>) · embeddings {aiStatus.data.embedding_model}</>
+            : 'Checking AI engine status…'}
+        </p>
       </aside>
     </div>
   );

@@ -2,6 +2,19 @@ import base64, hashlib, hmac, json, os, re, secrets, time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+def _load_env_files():
+    """Load .env (backend/.env, repo-root .env, cwd .env) without overriding real env vars."""
+    try:
+        from dotenv import load_dotenv
+    except Exception:
+        return
+    here = Path(__file__).resolve()
+    for cand in (here.parents[1] / ".env", here.parents[2] / ".env", Path.cwd() / ".env"):
+        try:
+            if cand.exists(): load_dotenv(cand, override=False)
+        except Exception: pass
+_load_env_files()
+
 SECRET = os.getenv("JWT_SECRET", "dev-insecure-change-me")
 def now(): return datetime.now(timezone.utc)
 
@@ -10,7 +23,20 @@ class Settings:
     STORAGE_DIR = Path(os.getenv("STORAGE_DIR", "./data/repos"))
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     CELERY_ENABLED = os.getenv("CELERY_ENABLED", "false").lower() in ("1","true","yes")
-    AI_PROVIDER = os.getenv("AI_PROVIDER", "none").lower()
+    AI_PROVIDER = os.getenv("AI_PROVIDER", "none").lower()  # none|groq|openai|gemini|fake
+    GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+    GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+    GROQ_CHAT_MODEL = os.getenv("GROQ_CHAT_MODEL", "") or GROQ_MODEL
+    GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    OPENAI_EMBED_MODEL = os.getenv("OPENAI_EMBED_MODEL", "text-embedding-3-small")
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "60"))
+    AI_MAX_RETRIES = int(os.getenv("AI_MAX_RETRIES", "3"))
+    AI_MAX_FILES = int(os.getenv("AI_MAX_FILES", "0"))  # 0 = unlimited LLM profile calls per analysis
+    AI_PROMPT_VERSION = os.getenv("AI_PROMPT_VERSION", "v2")
     MAX_UPLOAD = int(os.getenv("MAX_UPLOAD_BYTES", "52428800"))
     MAX_EXPANDED = int(os.getenv("MAX_EXPANDED_BYTES", "209715200"))
     MAX_FILES = int(os.getenv("MAX_FILES", "5000"))

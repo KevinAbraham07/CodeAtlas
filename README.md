@@ -25,9 +25,11 @@ See `.env.example`: `DATABASE_URL`, `REDIS_URL`, `CELERY_ENABLED`, `JWT_SECRET`,
 `AI_PROVIDER` (`none|openai|gemini`), provider keys/models, upload limits, `CORS_ORIGINS`, `VITE_API_URL`.
 
 Without an AI key everything still works: profiles are generated deterministically from AST/symbols
-with line evidence, and retrieval uses local hashing embeddings. Set `AI_PROVIDER=openai|gemini`
-plus a key to let the provider rewrite profiles/answers (validated with Pydantic, evidence-checked,
-falls back deterministically on failure).
+with line evidence, and retrieval uses local hashing embeddings. Set `AI_PROVIDER=groq` (recommended,
+free tier — `openai/gpt-oss-20b` by default, strict structured outputs) plus `GROQ_API_KEY`, or
+`openai|gemini`, to let the provider rewrite profiles/answers — validated with Pydantic,
+evidence-checked against real symbols, cached by content hash, and falling back deterministically
+on any failure. See `docs/ai-engine.md`. `AI_PROVIDER=fake` runs the full pipeline offline for tests/demos.
 
 ## Testing
 ```bash
