@@ -248,6 +248,12 @@ function RepoLayout() {
     refetchInterval: (q: any) => (q.state.data?.status === 'completed' ? false : 3000),
   });
   const job = analysis?.jobs?.[0];
+  const qc = useQueryClient();
+  const reanalyse = useMutation({
+    mutationFn: () => api(`/api/v1/repositories/${id}/analyze`, { method: 'POST' }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['analysis', id] }); qc.invalidateQueries({ queryKey: ['repo', id] }); },
+  });
+  const busy = reanalyse.isPending || (!!job && job.status !== 'completed' && job.status !== 'failed');
   const tabs: [string, string][] = [['', 'Explorer'], ['graph', 'Graph'], ['impact', 'Impact'], ['chat', 'Assistant'], ['report', 'Report']];
   return (
     <Shell>
@@ -260,7 +266,11 @@ function RepoLayout() {
             {' · '}
             <Stamp status={repo?.status || analysis?.status || '…'} />
           </p>
+          {reanalyse.isError && <p className="err">Re-analysis failed to start: {(reanalyse.error as Error).message}</p>}
         </div>
+        <button className="btn-line" disabled={busy} onClick={() => reanalyse.mutate()} title={busy ? 'Analysis already running' : 'Re-run static analysis and regenerate AI profiles'}>
+          {busy ? 'Analysing…' : '↻ Re-analyse'}
+        </button>
       </div>
       <nav className="tabs">
         {tabs.map(([s, l]) => (

@@ -49,9 +49,19 @@ def safe_extract_zip(data: bytes, dest: Path, max_upload, max_expanded, max_file
                     out.write(chunk)
     return count
 
+def _rmtree_robust(p):
+    import shutil, stat
+    def _onerror(fn, path, exc):
+        try: os.chmod(path, stat.S_IWRITE); fn(path)
+        except Exception: pass
+    shutil.rmtree(p, ignore_errors=False, onerror=_onerror)
+
 def clone_github(url, branch, dest: Path, token=None):
     validate_github_url(url); branch=validate_branch(branch)
-    dest.mkdir(parents=True,exist_ok=True)
+    # NOTE: do not pre-create dest — git clone must create it (pre-created/
+    # partially-filled dirs caused "already exists and is not empty" failures).
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    if dest.exists(): _rmtree_robust(dest)
     # Never shell; token passed via env-assisted URL only server-side, never returned/logged to frontend
     clone_url=url if url.endswith(".git") else url+".git"
     if token:
@@ -61,9 +71,7 @@ def clone_github(url, branch, dest: Path, token=None):
     r=subprocess.run(cmd,capture_output=True,text=True,timeout=300)
     if r.returncode!=0:
         # retry without branch (e.g. default branch differs)
-        if dest.exists():
-            import shutil; shutil.rmtree(dest,ignore_errors=True)
-        dest.mkdir(parents=True,exist_ok=True)
+        if dest.exists(): _rmtree_robust(dest)
         cmd2=["git","clone","--depth","1","--",clone_url,str(dest)]
         r2=subprocess.run(cmd2,capture_output=True,text=True,timeout=300)
         if r2.returncode!=0: raise RuntimeError("GitHub clone failed: "+(r2.stderr[-500:] if r2.stderr else "unknown"))
