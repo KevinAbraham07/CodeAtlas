@@ -49,6 +49,25 @@ def test_zip_traversal(tmp_path):
     with zipfile.ZipFile(buf,"w") as z: z.writestr("../evil.py","x=1")
     with pytest.raises(ValueError): safe_extract_zip(buf.getvalue(),tmp_path/"out",10**7,10**7,100)
 
+def test_clone_is_noninteractive_and_skips_lfs(monkeypatch, tmp_path):
+    import app.analysis.ingestion as ing
+    calls = []
+    class R:
+        returncode = 0; stdout = "abc123\n"; stderr = ""
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw))
+        return R()
+    monkeypatch.setattr(ing.subprocess, "run", fake_run)
+    dest = tmp_path / "repo"
+    sha = ing.clone_github("https://github.com/owner/repo", "main", dest)
+    assert sha == "abc123"
+    cmd, kw = calls[0]
+    assert "credential.helper=" in cmd
+    assert kw["stdin"] == ing.subprocess.DEVNULL
+    assert kw["env"]["GIT_TERMINAL_PROMPT"] == "0"
+    assert kw["env"]["GIT_LFS_SKIP_SMUDGE"] == "1"
+    assert not dest.exists()  # clone_github must not pre-create dest
+
 def test_github_validation():
     assert validate_github_url("https://github.com/owner/repo")==("owner","repo")
     with pytest.raises(ValueError): validate_github_url("https://evil.com/owner/repo")

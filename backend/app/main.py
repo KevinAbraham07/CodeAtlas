@@ -10,7 +10,7 @@ from sqlalchemy import func
 
 # EmailStr needs email-validator; use plain str validation instead to avoid dep
 try:
-    from .db import Base, engine, get_db
+    from .db import Base, engine, get_db, SessionLocal
 except Exception: raise
 from .core import Settings, hash_password, verify_password, make_token, read_token, now, redact
 from .models import User, Repository, AnalysisJob, RepoFile, FileProfile, Dependency, CodeChunk, ChatSession, ChatMessage
@@ -98,18 +98,40 @@ def import_github(body: GithubIn, req: Request, background: BackgroundTasks, use
     try:
         owner,name=validate_github_url(body.repository_url); branch=validate_branch(body.branch or "main")
     except ValueError as e: raise HTTPException(422,str(e))
-    repo=Repository(user_id=user.id,name=name,source_type="github",source_url=body.repository_url,branch=branch,status="pending")
+    repo=Repository(user_id=user.id,name=name,source_type="github",source_url=body.repository_url,branch=branch,status="processing")
     db.add(repo); db.commit(); db.refresh(repo)
     storage=Settings.STORAGE_DIR/str(repo.id); repo.storage_path=str(storage); db.commit()
-    # clone synchronously (bounded) then enqueue analysis; clone failure marks repo failed
+    # Clone in the BACKGROUND (never on the request path — a stalled clone must
+    # not wedge the API). Job stage tracks: cloning -> analysis stages.
+    job=AnalysisJob(repository_id=repo.id,status="queued",stage="cloning repository",progress=0)
+    db.add(job); db.commit(); db.refresh(job)
+    if Settings.CELERY_ENABLED:
+        try:
+            from .tasks import clone_and_analyze_repository
+            clone_and_analyze_repository.delay(repo.id,job.id,body.repository_url,branch,body.github_token)
+            return {"repository_id":repo.id,"job_id":job.id,"name":repo.name,"status":repo.status,"branch":branch,"commit_sha":None}
+        except Exception: pass
+    background.add_task(_clone_and_analyze,repo.id,job.id,body.repository_url,branch,body.github_token)
+    return {"repository_id":repo.id,"job_id":job.id,"name":repo.name,"status":repo.status,"branch":branch,"commit_sha":None}
+
+def _clone_and_analyze(repo_id, job_id, url, branch, token):
+    db=SessionLocal()
     try:
-        sha=clone_github(body.repository_url,branch,storage,body.github_token)
+        repo=db.query(Repository).filter_by(id=repo_id).first()
+        job=db.query(AnalysisJob).filter_by(id=job_id).first()
+        if not repo or not job: return
+        job.status="processing"; job.stage="cloning repository"; job.started_at=now(); db.commit()
+        storage=Path(repo.storage_path)
+        try:
+            sha=clone_github(url,branch,storage,token)
+        except Exception as e:
+            repo.status="failed"; repo.error=str(e)[:500]
+            job.status="failed"; job.stage="clone failed"; job.error_details={"error":str(e)[:500]}; job.completed_at=now()
+            db.commit(); shutil.rmtree(storage,ignore_errors=True); return
         repo.commit_sha=sha; db.commit()
-    except Exception as e:
-        repo.status="failed"; repo.error=str(e)[:500]; db.commit(); shutil.rmtree(storage,ignore_errors=True)
-        raise HTTPException(502,f"GitHub import failed: {e}")
-    job=enqueue(repo.id,background,db)
-    return {"repository_id":repo.id,"job_id":job.id,"name":repo.name,"status":repo.status,"branch":branch,"commit_sha":sha}
+    finally:
+        db.close()
+    run_analysis(repo_id,job_id)
 
 @app.post("/api/v1/repositories/upload",status_code=201)
 async def upload_zip(req: Request, background: BackgroundTasks, name: str=Form(None), file: UploadFile=File(...), user=Depends(get_user), db: Session=Depends(get_db)):

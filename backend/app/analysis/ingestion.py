@@ -67,13 +67,18 @@ def clone_github(url, branch, dest: Path, token=None):
     if token:
         # insert token for private repos server-side only
         clone_url=clone_url.replace("https://", f"https://x-access-token:{token}@",1)
-    cmd=["git","clone","--depth","1","--branch",branch,"--",clone_url,str(dest)]
-    r=subprocess.run(cmd,capture_output=True,text=True,timeout=300)
+    # Non-interactive + LFS-skipping clone: private/auth failures must fail fast
+    # (never prompt), and LFS smudge filters can hang checkout indefinitely on
+    # Windows — we analyse source text, LFS pointer files are sufficient.
+    env={**os.environ,"GIT_TERMINAL_PROMPT":"0","GIT_LFS_SKIP_SMUDGE":"1"}
+    base=["git","-c","credential.helper=","clone","--depth","1"]
+    cmd=base+["--branch",branch,"--",clone_url,str(dest)]
+    r=subprocess.run(cmd,capture_output=True,text=True,timeout=180,stdin=subprocess.DEVNULL,env=env)
     if r.returncode!=0:
         # retry without branch (e.g. default branch differs)
         if dest.exists(): _rmtree_robust(dest)
-        cmd2=["git","clone","--depth","1","--",clone_url,str(dest)]
-        r2=subprocess.run(cmd2,capture_output=True,text=True,timeout=300)
+        cmd2=base+["--",clone_url,str(dest)]
+        r2=subprocess.run(cmd2,capture_output=True,text=True,timeout=180,stdin=subprocess.DEVNULL,env=env)
         if r2.returncode!=0: raise RuntimeError("GitHub clone failed: "+(r2.stderr[-500:] if r2.stderr else "unknown"))
     # commit sha
     try:

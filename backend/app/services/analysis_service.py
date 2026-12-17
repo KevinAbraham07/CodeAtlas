@@ -51,6 +51,8 @@ def run_analysis(repo_id, job_id):
         repo=db.query(Repository).filter_by(id=repo_id).first()
         job=db.query(AnalysisJob).filter_by(id=job_id).first()
         if not repo or not job: return
+        if job.status=="cancelled":  # stopped before/during clone: abort cleanly
+            repo.status="failed"; repo.error="Analysis cancelled by user"; db.commit(); return
         job.status="processing"; job.started_at=now(); job.stage="discovering files"; db.commit()
         root=Path(repo.storage_path)
         if not root.exists(): raise RuntimeError("Repository storage missing")
