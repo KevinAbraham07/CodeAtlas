@@ -15,6 +15,8 @@ class Repository(Base):
     name=Column(String(255),nullable=False); source_type=Column(String(20),nullable=False)  # github|zip
     source_url=Column(Text,nullable=True); branch=Column(String(255),nullable=True); commit_sha=Column(String(64),nullable=True)
     status=Column(String(20),default="pending",index=True); storage_path=Column(Text,nullable=True)
+    llm_enabled=Column(Boolean,default=True,nullable=False)  # per-repo AI consent (profiles/chat/report/embeddings)
+    llm_calls_total=Column(Integer,default=0,nullable=False); llm_tokens_total=Column(Integer,default=0,nullable=False)
     error=Column(Text,nullable=True); created_at=Column(DateTime(timezone=True),default=now)
     owner=relationship("User",back_populates="repositories")
     files=relationship("RepoFile",back_populates="repository",cascade="all, delete-orphan")

@@ -19,6 +19,18 @@ from ..core import redact, Settings
 
 PROMPT_VERSION = Settings.AI_PROMPT_VERSION
 
+# ------------------------------------------------------------ usage accounting
+import threading as _threading
+_USAGE = {"calls": 0, "tokens": 0}; _USAGE_LOCK = _threading.Lock()
+def record_usage(tokens=0):
+    with _USAGE_LOCK:
+        _USAGE["calls"] += 1; _USAGE["tokens"] += int(tokens or 0)
+def usage_snapshot():
+    with _USAGE_LOCK: return dict(_USAGE)
+def usage_delta(before):
+    now = usage_snapshot()
+    return {"calls": now["calls"] - before.get("calls", 0), "tokens": now["tokens"] - before.get("tokens", 0)}
+
 class Evidence(BaseModel):
     claim: str; source_symbol: str | None = None; line_start: int | None = None; line_end: int | None = None
 class FileProfileOut(BaseModel):
@@ -50,6 +62,14 @@ PROFILE_SCHEMA = {
     "required": ["purpose", "contribution", "responsibilities", "architectural_role", "evidence"],
     "additionalProperties": False,
 }
+REPORT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "overview": {"type": "string"},
+        "hotspot_notes": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["overview", "hotspot_notes"], "additionalProperties": False,
+}
 CHAT_SCHEMA = {
     "type": "object",
     "properties": {"answer": {"type": "string"}, "uncertain": {"type": "boolean"}},
@@ -69,24 +89,67 @@ def cosine(a, b):
     if not a or not b or len(a) != len(b): return 0.0
     return float(sum(x * y for x, y in zip(a, b)))
 
-def embedding_model_name():
-    return f"openai:{Settings.OPENAI_EMBED_MODEL}" if Settings.OPENAI_API_KEY else "local-hashing-256"
+def _embedding_provider():
+    p = Settings.AI_EMBEDDING_PROVIDER
+    if p == "local": return "local"
+    if p == "gemini": return "gemini" if Settings.GEMINI_API_KEY else "local"
+    if p == "openai": return "openai" if Settings.OPENAI_API_KEY else "local"
+    # auto: Gemini (free tier) preferred, then OpenAI, else local hashing
+    if Settings.GEMINI_API_KEY: return "gemini"
+    if Settings.OPENAI_API_KEY: return "openai"
+    return "local"
 
-def embed_texts(texts):
-    """Provider embeddings when OpenAI is configured; local hashing fallback."""
-    if Settings.OPENAI_API_KEY and texts:
-        try:
-            import httpx
-            r = httpx.post("https://api.openai.com/v1/embeddings",
-                           headers={"Authorization": f"Bearer {Settings.OPENAI_API_KEY}"},
-                           json={"model": Settings.OPENAI_EMBED_MODEL, "input": texts},
-                           timeout=Settings.AI_TIMEOUT)
+def embedding_model_name(local_only=False):
+    if local_only: return "local-hashing-256"
+    p = _embedding_provider()
+    if p == "gemini": return f"gemini:{Settings.GEMINI_EMBED_MODEL}@{Settings.GEMINI_EMBED_DIM}"
+    if p == "openai": return f"openai:{Settings.OPENAI_EMBED_MODEL}"
+    return "local-hashing-256"
+
+def _normalize(vec):
+    n = math.sqrt(sum(x * x for x in vec)) or 1.0
+    return [round(x / n, 6) for x in vec]
+
+def _gemini_embed(texts, task_type):
+    out = []
+    for i in range(0, len(texts), 100):
+        batch = texts[i:i + 100]
+        # NOTE: outputDimensionality/taskType are top-level per-request fields
+        # (embedContentConfig is ignored by batchEmbedContents — verified live).
+        payload = {"requests": [{"model": f"models/{Settings.GEMINI_EMBED_MODEL}",
+                                 "content": {"parts": [{"text": t[:8000]}]},
+                                 "outputDimensionality": Settings.GEMINI_EMBED_DIM,
+                                 "taskType": task_type} for t in batch]}
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{Settings.GEMINI_EMBED_MODEL}:batchEmbedContents?key={Settings.GEMINI_API_KEY}"
+        r = _http_post(url, {"Content-Type": "application/json"}, payload, Settings.AI_TIMEOUT)
+        r.raise_for_status()
+        data = r.json()
+        vecs = [_normalize([float(x) for x in e["values"]][:Settings.GEMINI_EMBED_DIM]) for e in data["embeddings"]]
+        if len(vecs) != len(batch): raise RuntimeError("gemini embedding count mismatch")
+        out.extend(vecs)
+        record_usage(sum(len(t) // 4 for t in batch))
+    return out
+
+def embed_texts(texts, task_type="RETRIEVAL_DOCUMENT", local_only=False):
+    """Gemini (free) > OpenAI > local hashing, unless local_only (repo opted out of AI)."""
+    if not texts: return []
+    prov = "local" if local_only else _embedding_provider()
+    try:
+        if prov == "gemini": return _gemini_embed(texts, task_type)
+        if prov == "openai" and Settings.OPENAI_API_KEY:
+            r = _http_post("https://api.openai.com/v1/embeddings",
+                           {"Authorization": f"Bearer {Settings.OPENAI_API_KEY}"},
+                           {"model": Settings.OPENAI_EMBED_MODEL, "input": texts}, Settings.AI_TIMEOUT)
             r.raise_for_status()
             by_index = sorted(r.json()["data"], key=lambda d: d["index"])
+            record_usage(sum(len(t) // 4 for t in texts))
             return [[round(float(x), 6) for x in d["embedding"]] for d in by_index]
-        except Exception:
-            pass
+    except Exception:
+        pass  # fall through to local — embeddings must never break analysis
     return [embed_text(t) for t in texts]
+
+def embed_query(text, local_only=False):
+    return embed_texts([text], task_type="RETRIEVAL_QUERY", local_only=local_only)[0]
 
 # ------------------------------------------------------------- HTTP transport
 def _http_post(url, headers, payload, timeout):
@@ -161,11 +224,13 @@ class OpenAICompatibleProvider:
             payload["response_format"] = {"type": "json_object"}
         est = len(system) // 4 + len(user) // 4 + 400
         data = self._post("/chat/completions", payload, retries=retries, max_wait=8 if retries else 30, est_tokens=est)
+        record_usage((data.get("usage") or {}).get("total_tokens") or est)
         content = data["choices"][0]["message"]["content"]
         return json.loads(content)
     def chat(self, messages, model=None):
         payload = {"model": model or self.chat_model, "messages": messages, "temperature": 0.3}
         data = self._post("/chat/completions", payload)
+        record_usage((data.get("usage") or {}).get("total_tokens") or sum(len(m["content"]) // 4 for m in messages) + 300)
         return data["choices"][0]["message"]["content"]
 
 class GeminiProvider:
@@ -182,7 +247,10 @@ class GeminiProvider:
                 if r.status_code == 429 or r.status_code >= 500:
                     _sleep(min(2 ** attempt, 30)); continue
                 r.raise_for_status()
-                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                payload = r.json()
+                um = payload.get("usageMetadata") or {}
+                record_usage(um.get("totalTokenCount") or 0)
+                return payload["candidates"][0]["content"]["parts"][0]["text"]
             except Exception as e:
                 last = e
                 if attempt + 1 >= max(1, Settings.AI_MAX_RETRIES): raise
@@ -208,6 +276,8 @@ class FakeProvider:
                     "responsibilities": ["Exercise the fake provider path"],
                     "architectural_role": "Module",
                     "evidence": [{"claim": f"Defines {sym}", "source_symbol": sym, "line_start": None, "line_end": None}] if sym else []}
+        if schema_name == "report_overview":
+            return {"overview": "FakeProvider overview of this repository.", "hotspot_notes": []}
         return {"answer": "FakeProvider grounded answer.", "uncertain": False}
     def chat(self, messages, model=None):
         return "FakeProvider grounded answer based on the retrieved evidence."
@@ -357,7 +427,32 @@ def answer_paths_valid(answer, allowed_paths):
             return False
     return True
 
-def maybe_llm_answer(question, context, history=None, allowed_paths=None, provider=None):
+def maybe_llm_report_overview(stats, provider=None, llm_enabled=True):
+    """LLM prose over deterministic report stats. Returns (overview, notes, method).
+    Falls back to (None, [], 'deterministic') — numbers always come from the graph."""
+    if not llm_enabled: return None, [], "deterministic (ai disabled for this repo)"
+    prov = provider if provider is not None else get_provider()
+    if prov is None: return None, [], "deterministic"
+    allowed_hotspots = {h.get("path") for h in stats.get("potential_hotspots", [])}
+    system = ("Write a concise architecture overview of a software repository from the statistics provided. "
+              "Use only the numbers and file paths given; do not invent files, counts or relationships. "
+              "hotspot_notes may only mention files listed in potential_hotspots.")
+    user = "Repository statistics (JSON):\n" + json.dumps({k: stats.get(k) for k in
+        ("repository", "overview", "language_distribution", "directory_structure", "architectural_roles",
+         "dependency_statistics", "most_depended_upon", "highest_fan_out", "potential_hotspots")}, default=str)[:9000]
+    try:
+        data = prov.complete_json(system, user, "report_overview", REPORT_SCHEMA,
+                                  model=getattr(prov, "chat_model", None), reasoning_effort="low")
+        notes = [n for n in (data.get("hotspot_notes") or [])
+                 if any(h and h in n for h in allowed_hotspots)] if allowed_hotspots else []
+        overview = (data.get("overview") or "").strip()
+        if len(overview) < 20: return None, [], "deterministic-fallback"
+        return overview, notes[:5], f"llm:{prov.name}:{getattr(prov,'chat_model',prov.model)}:{PROMPT_VERSION}"
+    except Exception:
+        return None, [], "deterministic-fallback"
+
+def maybe_llm_answer(question, context, history=None, allowed_paths=None, provider=None, llm_enabled=True):
+    if not llm_enabled: return None
     prov = provider if provider is not None else get_provider()
     if prov is None: return None
     system = ("Answer the user's question about a repository using ONLY the retrieved context below. "

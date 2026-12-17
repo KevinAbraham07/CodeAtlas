@@ -13,9 +13,19 @@ and local hashing embeddings, and analysis still completes.
 | `fake` | Offline deterministic stub | — | Tests/demos only |
 | `none` (default) | — | — | Deterministic fallback profiles |
 
-Groq has no embeddings endpoint, so embeddings are OpenAI (`OPENAI_EMBED_MODEL`) when an
-OpenAI key is configured, otherwise local 256-dim hashing. Chunk and query embeddings always
-use the same embedder; cosine returns 0 on dimension mismatch.
+Groq has no embeddings endpoint. Embeddings are configured independently via
+`AI_EMBEDDING_PROVIDER` (`auto` default): Gemini `gemini-embedding-001` (free tier,
+768-dim, batchEmbedContents, manually normalized) when `GEMINI_API_KEY` is set, else OpenAI
+(`OPENAI_EMBED_MODEL`), else local 256-dim hashing. Chunk and query embeddings always use the
+same embedder (query uses the RETRIEVAL_QUERY task type); cosine returns 0 on dimension mismatch.
+On PostgreSQL the `code_chunks.embedding` column is `VECTOR(768)` (migration 002); on SQLite it
+is JSON and chat falls back to an in-process scan.
+
+Per-repository consent: `llm_enabled` (import-time checkbox, `AI: On/Off` toggle in the repo
+header, `PATCH /repositories/{id}/settings`). When off, profiles/chat/report use no LLM and
+embeddings are forced local. Usage is accounted in-process (provider-reported tokens where
+available, chars/4 estimate otherwise) and persisted per repo (`llm_calls_total`,
+`llm_tokens_total`, surfaced in statistics/report and the Report screen).
 
 ## Configuration
 Copy `.env.example` to `.env` (repo root or `backend/.env` both load) and set e.g.:
@@ -60,6 +70,12 @@ deterministic graph answers for dependency questions, last-6-turn history, and p
 validation: if the model's answer mentions a file path that wasn't retrieved, the answer
 is discarded in favour of the grounded template. Citations are computed server-side from
 retrieved chunks, never from model output.
+
+## Report overview
+`POST /repositories/{id}/report/generate` rewrites only the overview prose (and hotspot
+notes) via the chat model, validated against the deterministic stats — hotspot notes must
+mention actual hotspots. Numbers always come from the graph; any failure falls back to the
+templated overview. `GET /report` stays deterministic and instant.
 
 ## Testing
 `AI_PROVIDER=fake` exercises the full pipeline offline. `backend/tests/test_ai.py` covers

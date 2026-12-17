@@ -1,3 +1,3 @@
-export interface Repo { id: string; name: string; source_type: string; source_url?: string; branch?: string; commit_sha?: string; status: string; error?: string; created_at?: string; file_count?: number }
+export interface Repo { id: string; name: string; source_type: string; source_url?: string; branch?: string; commit_sha?: string; status: string; error?: string; created_at?: string; file_count?: number; llm_enabled?: boolean; llm_calls_total?: number; llm_tokens_total?: number }
 export interface FileItem { id: string; path: string; language: string; file_type: string; size_bytes: number; is_supported: boolean; analysis_status: string; symbols?: any[]; external_imports?: string[]; parse_error?: string }
 export interface Profile { purpose?: string; contribution?: string; responsibilities: string[]; architectural_role?: string; evidence: any[]; generation_method?: string }

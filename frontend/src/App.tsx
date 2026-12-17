@@ -82,10 +82,11 @@ function Constellation() {
 function Landing() {
   const [url, setUrl] = useState('');
   const [branch, setBranch] = useState('main');
+  const [aiOn, setAiOn] = useState(true);
   const [msg, setMsg] = useState('');
   const nav = useNavigate();
   const imp = useMutation({
-    mutationFn: async () => api('/api/v1/repositories/github', { method: 'POST', body: j({ repository_url: url, branch }) }),
+    mutationFn: async () => api('/api/v1/repositories/github', { method: 'POST', body: j({ repository_url: url, branch, llm_enabled: aiOn }) }),
     onSuccess: (d: any) => nav(`/app/${d.repository_id}`),
     onError: (e: any) => setMsg(e.message),
   });
@@ -93,6 +94,7 @@ function Landing() {
     mutationFn: async (f: File) => {
       const fd = new FormData();
       fd.append('file', f);
+      fd.append('llm_enabled', String(aiOn));
       return api('/api/v1/repositories/upload', { method: 'POST', body: fd });
     },
     onSuccess: (d: any) => nav(`/app/${d.repository_id}`),
@@ -126,6 +128,10 @@ function Landing() {
           <label className="btn-line" style={{ width: '100%' }}>
             {up.isPending ? 'Uploading…' : 'Upload a ZIP archive'}
             <input type="file" accept=".zip" hidden onChange={e => e.target.files?.[0] && up.mutate(e.target.files[0])} />
+          </label>
+          <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', marginTop: '0.9rem', fontSize: '0.85rem', color: 'var(--soft)' }}>
+            <input type="checkbox" checked={aiOn} onChange={e => setAiOn(e.target.checked)} style={{ marginTop: '0.2rem' }} />
+            <span>Use AI explanations for this repository — code is sent to the configured AI provider (Groq/Gemini). You can turn this off per repository later.</span>
           </label>
           {msg && <p className="err">{msg} — sign in first if needed.</p>}
           <p className="fine">Repository code is never executed. ZIP archives are extracted with size and path-traversal limits.</p>
@@ -258,6 +264,11 @@ function RepoLayout() {
     mutationFn: () => api(`/api/v1/jobs/${job.id}/stop`, { method: 'POST' }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['analysis', id] }); qc.invalidateQueries({ queryKey: ['repo', id] }); },
   });
+  const aiToggle = useMutation({
+    mutationFn: (next: boolean) => api(`/api/v1/repositories/${id}/settings`, { method: 'PATCH', body: j({ llm_enabled: next }) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['repo', id] }); qc.invalidateQueries({ queryKey: ['stats', id] }); },
+  });
+  const aiEnabled = (repo as any)?.llm_enabled !== false;
   const tabs: [string, string][] = [['', 'Explorer'], ['graph', 'Graph'], ['impact', 'Impact'], ['chat', 'Assistant'], ['report', 'Report']];
   return (
     <Shell>
@@ -273,6 +284,11 @@ function RepoLayout() {
           {reanalyse.isError && <p className="err">Re-analysis failed to start: {(reanalyse.error as Error).message}</p>}
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <button className="btn-line" disabled={aiToggle.isPending} onClick={() => aiToggle.mutate(!aiEnabled)}
+            title={aiEnabled ? 'AI explanations ON — code is sent to the configured provider. Click to disable for this repo.' : 'AI explanations OFF — deterministic profiles only, no code leaves this server. Click to enable.'}
+            style={aiEnabled ? undefined : { color: 'var(--rust)', borderColor: 'var(--rust)' }}>
+            {aiToggle.isPending ? 'Saving…' : aiEnabled ? 'AI: On' : 'AI: Off'}
+          </button>
           {busy && job && (
             <button className="btn-line" disabled={stop.isPending} onClick={() => stop.mutate()} style={{ color: 'var(--rust)', borderColor: 'var(--rust)' }} title="Stop this analysis (completed profiles are kept in cache)">
               {stop.isPending ? 'Stopping…' : '■ Stop analysis'}
@@ -661,6 +677,11 @@ function ChatView({ id }: { id: string }) {
 
 function ReportView({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['report', id], queryFn: () => api(`/api/v1/repositories/${id}/report`) });
+  const qc = useQueryClient();
+  const gen = useMutation({
+    mutationFn: () => api(`/api/v1/repositories/${id}/report/generate`, { method: 'POST' }),
+    onSuccess: (d: any) => { qc.setQueryData(['report', id], d); qc.invalidateQueries({ queryKey: ['stats', id] }); qc.invalidateQueries({ queryKey: ['repo', id] }); },
+  });
   if (q.isLoading) return <p className="wait">Setting the report in type…</p>;
   if (q.isError) return <p className="err">{(q.error as Error).message}</p>;
   const r = q.data;
@@ -678,14 +699,30 @@ function ReportView({ id }: { id: string }) {
           <p className="kicker">Architecture report</p>
           <h2 className="repo-title">{r.repository}</h2>
         </div>
-        <button className="btn-line" onClick={download}>Export JSON</button>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <button className="btn-line" disabled={gen.isPending || r.llm?.enabled === false} onClick={() => gen.mutate()} title={r.llm?.enabled === false ? 'AI is disabled for this repository' : 'Rewrite the overview with the configured AI model (numbers stay deterministic)'}>
+            {gen.isPending ? 'Writing…' : '✦ AI overview'}
+          </button>
+          <button className="btn-line" onClick={download}>Export JSON</button>
+        </div>
       </div>
+      {gen.isError && <p className="err">{(gen.error as Error).message}</p>}
       <p className="report-lead">{r.overview}</p>
+      {r.overview_source && r.overview_source !== 'deterministic' && (
+        <p className="tiny soft mono">Overview written by {r.overview_source} · numbers from static analysis</p>
+      )}
       <div className="facts">
         <p><strong>Languages</strong> {pairs(r.language_distribution) || '—'}</p>
         <p><strong>Directories</strong> {pairs(r.directory_structure) || '—'}</p>
         <p><strong>Roles</strong> {pairs(r.architectural_roles) || '—'}</p>
+        {r.llm && <p><strong>AI usage</strong> {r.llm.enabled ? 'enabled' : 'disabled for this repo'} · {r.llm.calls_total ?? 0} calls · ~{((r.llm.tokens_total ?? 0) / 1000).toFixed(1)}k tokens recorded</p>}
       </div>
+      {!!r.hotspot_notes?.length && (
+        <div className="panel" style={{ marginTop: '1rem' }}>
+          <h3>Hotspot notes</h3>
+          {r.hotspot_notes.map((n: string, i: number) => <p key={i} className="tiny soft" style={{ marginTop: '0.4rem' }}>• {n}</p>)}
+        </div>
+      )}
       <div className="two">
         <section className="panel">
           <h3>Hotspots</h3>

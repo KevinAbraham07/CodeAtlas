@@ -61,6 +61,15 @@ def test_full_flow(client):
     assert rep.status_code==200 and "most_depended_upon" in rep.json()
     ai_st=client.get("/api/v1/ai/status",headers=h)
     assert ai_st.status_code==200 and ai_st.json()["configured"] is False  # AI_PROVIDER=none in tests
+    # AI consent toggle + usage fields in statistics
+    assert stats["llm"]["enabled"] is True and stats["llm"]["calls_total"]==0
+    st=client.patch(f"/api/v1/repositories/{repo}/settings",headers=h,json={"llm_enabled":False})
+    assert st.status_code==200 and st.json()["llm_enabled"] is False
+    assert client.get(f"/api/v1/repositories/{repo}",headers=h).json()["llm_enabled"] is False
+    assert client.patch(f"/api/v1/repositories/{repo}/settings",headers=h,json={"llm_enabled":True}).status_code==200
+    # report generate falls back deterministically when no provider configured
+    rg=client.post(f"/api/v1/repositories/{repo}/report/generate",headers=h)
+    assert rg.status_code==200 and rg.json()["overview_source"]=="deterministic"
     # stop on a completed job conflicts; unknown job 404s
     assert client.post(f"/api/v1/jobs/{job}/stop",headers=h).status_code==409
     assert client.post("/api/v1/jobs/nonexistent-id/stop",headers=h).status_code==404

@@ -15,10 +15,24 @@ class VectorType(TypeDecorator):
         if dialect.name == "postgresql":
             try:
                 from pgvector.sqlalchemy import Vector
-                return dialect.type_descriptor(Vector(256))
+                return dialect.type_descriptor(Vector(768))
             except Exception:
                 return dialect.type_descriptor(JSON())
         return dialect.type_descriptor(JSON())
+
+def ensure_runtime_columns():
+    """SQLite dev convenience: add newer columns to pre-existing tables.
+    Production schema changes belong in Alembic migrations (see alembic/versions/002)."""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    if "repositories" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("repositories")}
+        adds = {"llm_enabled": "BOOLEAN DEFAULT 1 NOT NULL", "llm_calls_total": "INTEGER DEFAULT 0 NOT NULL",
+                "llm_tokens_total": "INTEGER DEFAULT 0 NOT NULL"}
+        with engine.begin() as conn:
+            for name, ddl in adds.items():
+                if name not in cols:
+                    conn.execute(text(f"ALTER TABLE repositories ADD COLUMN {name} {ddl}"))
 
 Base = declarative_base()
 def new_id(): return str(uuid.uuid4())

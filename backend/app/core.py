@@ -33,6 +33,10 @@ class Settings:
     OPENAI_EMBED_MODEL = os.getenv("OPENAI_EMBED_MODEL", "text-embedding-3-small")
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
     GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    # Embeddings are provider-independent from chat: auto = gemini (free) > openai > local hashing.
+    AI_EMBEDDING_PROVIDER = os.getenv("AI_EMBEDDING_PROVIDER", "auto").lower()  # auto|gemini|openai|local
+    GEMINI_EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
+    GEMINI_EMBED_DIM = int(os.getenv("GEMINI_EMBED_DIM", "768"))
     AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "60"))
     AI_MAX_RETRIES = int(os.getenv("AI_MAX_RETRIES", "3"))
     AI_PROFILE_RETRIES = int(os.getenv("AI_PROFILE_RETRIES", "2"))  # attempts per file (fallback is cheap)

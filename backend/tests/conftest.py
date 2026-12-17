@@ -8,3 +8,7 @@ import os
 os.environ["DATABASE_URL"] = "sqlite:///./test_codeatlas.db"
 os.environ["STORAGE_DIR"] = "./test_data/repos"
 os.environ["AI_PROVIDER"] = "none"
+# Isolate tests from the developer's real .env (dotenv loads it at app import;
+# empty-but-present env vars win over .env values with override=False).
+for _k in ("GROQ_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+    os.environ[_k] = ""

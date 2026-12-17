@@ -10,7 +10,7 @@ from sqlalchemy import func
 
 # EmailStr needs email-validator; use plain str validation instead to avoid dep
 try:
-    from .db import Base, engine, get_db, SessionLocal
+    from .db import Base, engine, get_db, SessionLocal, ensure_runtime_columns
 except Exception: raise
 from .core import Settings, hash_password, verify_password, make_token, read_token, now, redact
 from .models import User, Repository, AnalysisJob, RepoFile, FileProfile, Dependency, CodeChunk, ChatSession, ChatMessage
@@ -89,7 +89,10 @@ def enqueue(repo_id, background: BackgroundTasks, db):
     return job
 
 class GithubIn(BaseModel):
-    repository_url: str; branch: str|None="main"; github_token: str|None=None
+    repository_url: str; branch: str|None="main"; github_token: str|None=None; llm_enabled: bool|None=None
+    model_config={"extra":"ignore"}
+class RepoSettingsIn(BaseModel):
+    llm_enabled: bool
     model_config={"extra":"ignore"}
 
 @app.post("/api/v1/repositories/github",status_code=201)
@@ -98,7 +101,7 @@ def import_github(body: GithubIn, req: Request, background: BackgroundTasks, use
     try:
         owner,name=validate_github_url(body.repository_url); branch=validate_branch(body.branch or "main")
     except ValueError as e: raise HTTPException(422,str(e))
-    repo=Repository(user_id=user.id,name=name,source_type="github",source_url=body.repository_url,branch=branch,status="processing")
+    repo=Repository(user_id=user.id,name=name,source_type="github",source_url=body.repository_url,branch=branch,status="processing",llm_enabled=True if body.llm_enabled is None else body.llm_enabled)
     db.add(repo); db.commit(); db.refresh(repo)
     storage=Settings.STORAGE_DIR/str(repo.id); repo.storage_path=str(storage); db.commit()
     # Clone in the BACKGROUND (never on the request path — a stalled clone must
@@ -134,12 +137,12 @@ def _clone_and_analyze(repo_id, job_id, url, branch, token):
     run_analysis(repo_id,job_id)
 
 @app.post("/api/v1/repositories/upload",status_code=201)
-async def upload_zip(req: Request, background: BackgroundTasks, name: str=Form(None), file: UploadFile=File(...), user=Depends(get_user), db: Session=Depends(get_db)):
+async def upload_zip(req: Request, background: BackgroundTasks, name: str=Form(None), llm_enabled: str=Form("true"), file: UploadFile=File(...), user=Depends(get_user), db: Session=Depends(get_db)):
     rate_limit(req,"import",20,60)
     if not file.filename or not file.filename.lower().endswith(".zip"): raise HTTPException(422,"Only .zip uploads are supported")
     data=await file.read()
     if len(data)>Settings.MAX_UPLOAD: raise HTTPException(413,"Upload exceeds size limit")
-    repo=Repository(user_id=user.id,name=(name or Path(file.filename).stem or "uploaded-repository"),source_type="zip",status="pending")
+    repo=Repository(user_id=user.id,name=(name or Path(file.filename).stem or "uploaded-repository"),source_type="zip",status="pending",llm_enabled=str(llm_enabled).lower() not in ("false","0","off"))
     db.add(repo); db.commit(); db.refresh(repo)
     storage=Settings.STORAGE_DIR/str(repo.id); repo.storage_path=str(storage); db.commit()
     try:
@@ -161,13 +164,18 @@ async def upload_zip(req: Request, background: BackgroundTasks, name: str=Form(N
 @app.get("/api/v1/repositories")
 def list_repos(user=Depends(get_user), db: Session=Depends(get_db)):
     rows=db.query(Repository).filter_by(user_id=user.id).order_by(Repository.created_at.desc()).all()
-    return [{"id":r.id,"name":r.name,"source_type":r.source_type,"source_url":r.source_url,"branch":r.branch,"commit_sha":r.commit_sha,"status":r.status,"error":r.error,"created_at":r.created_at.isoformat() if r.created_at else None,
+    return [{"id":r.id,"name":r.name,"source_type":r.source_type,"source_url":r.source_url,"branch":r.branch,"commit_sha":r.commit_sha,"status":r.status,"error":r.error,"created_at":r.created_at.isoformat() if r.created_at else None,"llm_enabled":bool(getattr(r,"llm_enabled",True)),"llm_calls_total":getattr(r,"llm_calls_total",0) or 0,"llm_tokens_total":getattr(r,"llm_tokens_total",0) or 0,
              "file_count":db.query(RepoFile).filter_by(repository_id=r.id).count()} for r in rows]
 
 @app.get("/api/v1/repositories/{repo_id}")
 def get_repo_ep(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
     r=get_repo(db,repo_id,user)
-    return {"id":r.id,"name":r.name,"source_type":r.source_type,"source_url":r.source_url,"branch":r.branch,"commit_sha":r.commit_sha,"status":r.status,"error":r.error,"created_at":r.created_at.isoformat() if r.created_at else None}
+    return {"id":r.id,"name":r.name,"source_type":r.source_type,"source_url":r.source_url,"branch":r.branch,"commit_sha":r.commit_sha,"status":r.status,"error":r.error,"created_at":r.created_at.isoformat() if r.created_at else None,"llm_enabled":bool(getattr(r,"llm_enabled",True)),"llm_calls_total":getattr(r,"llm_calls_total",0) or 0,"llm_tokens_total":getattr(r,"llm_tokens_total",0) or 0}
+
+@app.patch("/api/v1/repositories/{repo_id}/settings")
+def update_repo_settings(repo_id: str, body: RepoSettingsIn, user=Depends(get_user), db: Session=Depends(get_db)):
+    r=get_repo(db,repo_id,user); r.llm_enabled=body.llm_enabled; db.commit()
+    return {"id":r.id,"llm_enabled":bool(r.llm_enabled)}
 
 @app.delete("/api/v1/repositories/{repo_id}")
 def delete_repo(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
@@ -219,9 +227,11 @@ def statistics(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)
     get_repo(db,repo_id,user); g,files,_,_,deps=build_g(db,repo_id)
     langs={}
     for f in files: langs[f.language]=langs.get(f.language,0)+1
+    _repo=get_repo(db,repo_id,user)
     return {"total_files":len(files),"supported_files":sum(1 for f in files if f.is_supported),"language_distribution":langs,
             "dependency_count":sum(1 for d in deps if d.target_file_id),"unresolved_count":sum(1 for d in deps if d.resolution_status=="UNRESOLVED"),
-            "external_count":sum(1 for d in deps if d.resolution_status=="EXTERNAL"),"graph":graph_metrics(g)}
+            "external_count":sum(1 for d in deps if d.resolution_status=="EXTERNAL"),"graph":graph_metrics(g),
+            "llm":{"enabled":bool(getattr(_repo,"llm_enabled",True)),"calls_total":getattr(_repo,"llm_calls_total",0) or 0,"tokens_total":getattr(_repo,"llm_tokens_total",0) or 0, **{k:v for k,v in ai_mod.provider_status().items() if k!="configured"}}}
 
 @app.get("/api/v1/repositories/{repo_id}/files")
 def list_files(repo_id: str, search: str="", language: str="", page: int=1, page_size: int=200, user=Depends(get_user), db: Session=Depends(get_db)):
@@ -318,9 +328,14 @@ def chat(repo_id: str, body: ChatIn, req: Request, user=Depends(get_user), db: S
     prior=[{"role":m.role,"content":m.content} for m in sorted(sess.messages,key=lambda x:x.created_at)][-6:]
     db.add(ChatMessage(session_id=sess.id,role="user",content=body.message)); db.commit()
     # hybrid retrieval: embedding cosine + identifier/keyword overlap boost
-    qemb=ai_mod.embed_texts([body.message])[0]
+    qemb=ai_mod.embed_query(body.message, local_only=not getattr(repo,"llm_enabled",True))
     qtoks=set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", body.message.lower()))
-    chunks=db.query(CodeChunk).join(RepoFile).filter(RepoFile.repository_id==repo_id).all()
+    _chunks_q=db.query(CodeChunk).join(RepoFile).filter(RepoFile.repository_id==repo_id)
+    try:
+        if db.bind is not None and db.bind.dialect.name=="postgresql" and len(qemb)==768:
+            _chunks_q=_chunks_q.order_by(CodeChunk.embedding.cosine_distance(qemb)).limit(100)  # pgvector index path
+    except Exception: pass
+    chunks=_chunks_q.all()
     scored=[]
     for c in chunks:
         s=ai_mod.cosine(qemb,c.embedding or [])
@@ -346,7 +361,11 @@ def chat(repo_id: str, body: ChatIn, req: Request, user=Depends(get_user), db: S
     citations=sorted({json.dumps(c,sort_keys=True):c for c in citations}.values(), key=lambda c:(c["path"],c.get("line_start") or 0))
     context="\n".join([f"[{c.file.path} lines {c.start_line}-{c.end_line}]\n{redact(c.content[:1500])}" for _,c in top])
     allowed={c["path"] for c in citations} | {f.path for f in named}
-    llm=ai_mod.maybe_llm_answer(body.message, context+extra, history=prior, allowed_paths=allowed)
+    _usage_start=ai_mod.usage_snapshot()
+    llm=ai_mod.maybe_llm_answer(body.message, context+extra, history=prior, allowed_paths=allowed, llm_enabled=bool(getattr(repo,"llm_enabled",True)))
+    _d=ai_mod.usage_delta(_usage_start)
+    if _d["calls"]:
+        repo.llm_calls_total=(getattr(repo,"llm_calls_total",0) or 0)+_d["calls"]; repo.llm_tokens_total=(getattr(repo,"llm_tokens_total",0) or 0)+_d["tokens"]; db.commit()
     if llm:
         answer=llm
     elif not top and not extra:
@@ -395,14 +414,28 @@ def report(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
             "directory_structure":dirs,"architectural_roles":roles,"dependency_statistics":{"edges":m["edge_count"],"nodes":m["node_count"],"has_cycles":m["has_cycles"]},
             "most_depended_upon":m["most_depended_upon"],"highest_fan_out":m["highest_fan_out"],"disconnected_components":[c for c in m["components"] if c["size"]==1][:20],
             "components":m["components"],"potential_hotspots":hotspots,
+            "overview_source":"deterministic","hotspot_notes":[],
+            "llm":{"enabled":bool(getattr(repo,"llm_enabled",True)),"calls_total":getattr(repo,"llm_calls_total",0) or 0,"tokens_total":getattr(repo,"llm_tokens_total",0) or 0},
             "important_files":[{"path":x["path"],"reason":x} for x in m["most_depended_upon"][:10]]}
 
 @app.post("/api/v1/repositories/{repo_id}/report/generate")
 def report_generate(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
-    return report(repo_id,user,db)
+    """Deterministic stats + LLM-written overview (validated against the stats)."""
+    data=report(repo_id,user,db)
+    _r=get_repo(db,repo_id,user)
+    _start=ai_mod.usage_snapshot()
+    overview,notes,method=ai_mod.maybe_llm_report_overview(data, llm_enabled=bool(getattr(_r,"llm_enabled",True)))
+    _d=ai_mod.usage_delta(_start)
+    if _d["calls"]:
+        _r.llm_calls_total=(getattr(_r,"llm_calls_total",0) or 0)+_d["calls"]; _r.llm_tokens_total=(getattr(_r,"llm_tokens_total",0) or 0)+_d["tokens"]; db.commit()
+        data["llm"]={"enabled":bool(getattr(_r,"llm_enabled",True)),"calls_total":_r.llm_calls_total,"tokens_total":_r.llm_tokens_total}
+    if overview:
+        data["overview"]=overview; data["hotspot_notes"]=notes; data["overview_source"]=method
+    return data
 
 @app.on_event("startup")
 def startup():
+    ensure_runtime_columns()
     Base.metadata.create_all(bind=engine)  # dev convenience; production uses Alembic (see docs/database.md)
     # If DATABASE_URL is postgres in production, alembic upgrade is the intended path; create_all is idempotent-safe fallback for MVP boot.
     Path(Settings.STORAGE_DIR).mkdir(parents=True,exist_ok=True)

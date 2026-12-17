@@ -67,6 +67,55 @@ def test_groq_without_key_is_unconfigured(monkeypatch):
     assert ai.get_provider() is None
     assert ai.provider_status()["configured"] is False
 
+def test_embedding_provider_auto_prefers_gemini(monkeypatch):
+    monkeypatch.setattr(Settings, "AI_EMBEDDING_PROVIDER", "auto")
+    monkeypatch.setattr(Settings, "GEMINI_API_KEY", "gx")
+    monkeypatch.setattr(Settings, "OPENAI_API_KEY", "ox")
+    assert ai._embedding_provider() == "gemini"
+    assert ai.embedding_model_name().startswith("gemini:")
+    monkeypatch.setattr(Settings, "GEMINI_API_KEY", "")
+    assert ai._embedding_provider() == "openai"
+    monkeypatch.setattr(Settings, "OPENAI_API_KEY", "")
+    assert ai._embedding_provider() == "local"
+
+def test_gemini_embed_batch_normalized(monkeypatch):
+    seen = {}
+    def fake_post(url, headers, payload, timeout):
+        seen["url"] = url; seen["payload"] = payload
+        return FakeResp(200, {"embeddings": [{"values": [2.0, 0.0, 0.0, 0.0]}, {"values": [0.0, 3.0, 4.0, 0.0]}]})
+    monkeypatch.setattr(ai, "_http_post", fake_post)
+    monkeypatch.setattr(Settings, "GEMINI_API_KEY", "gx")
+    monkeypatch.setattr(Settings, "AI_EMBEDDING_PROVIDER", "gemini")
+    monkeypatch.setattr(Settings, "GEMINI_EMBED_DIM", 4)
+    vecs = ai.embed_texts(["alpha", "beta"], task_type="RETRIEVAL_DOCUMENT")
+    assert vecs[0] == [1.0, 0.0, 0.0, 0.0]
+    assert abs(sum(x * x for x in vecs[1]) - 1.0) < 1e-5
+    req = seen["payload"]["requests"][0]
+    assert req["outputDimensionality"] == 4
+    assert req["taskType"] == "RETRIEVAL_DOCUMENT"
+    assert "batchEmbedContents" in seen["url"]
+
+def test_local_only_embeddings_skip_provider(monkeypatch):
+    monkeypatch.setattr(Settings, "GEMINI_API_KEY", "gx")
+    vec = ai.embed_texts(["hello world"], local_only=True)[0]
+    assert len(vec) == 256  # local hashing fallback
+
+def test_usage_accounting():
+    before = ai.usage_snapshot()
+    ai.record_usage(123)
+    d = ai.usage_delta(before)
+    assert d == {"calls": 1, "tokens": 123}
+
+def test_report_overview_fake_and_disabled():
+    stats = {"potential_hotspots": [{"path": "src/models.py"}]}
+    overview, notes, method = ai.maybe_llm_report_overview(stats, provider=ai.FakeProvider())
+    assert overview and method.startswith("llm:fake:")
+    overview2, _, method2 = ai.maybe_llm_report_overview(stats, provider=ai.FakeProvider(), llm_enabled=False)
+    assert overview2 is None and "disabled" in method2
+
+def test_answer_disabled_by_consent():
+    assert ai.maybe_llm_answer("q", "ctx", provider=ai.FakeProvider(), llm_enabled=False) is None
+
 def test_fake_chat_answer():
     ans = ai.maybe_llm_answer("What does m.py do?", "ctx", allowed_paths={"m.py"}, provider=ai.FakeProvider())
     assert ans and "FakeProvider" in ans

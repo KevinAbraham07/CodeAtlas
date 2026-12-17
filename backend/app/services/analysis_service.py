@@ -130,7 +130,8 @@ def run_analysis(repo_id, job_id):
                 ordered.extend(sorted(cond.nodes[cid]["members"]))
         except Exception:
             ordered=sorted(file_objs.keys())
-        prov=ai_mod.get_provider()
+        prov=ai_mod.get_provider() if repo.llm_enabled else None  # per-repo AI consent
+        usage_start=ai_mod.usage_snapshot()
         expected_tag=f"llm:{prov.name}:{prov.model}:{ai_mod.PROMPT_VERSION}" if prov else None
         supported=[p for p in ordered if p in file_objs and file_objs[p][0].is_supported]
         dep_purposes={}; llm_calls=0; total=len(supported); done_count=0
@@ -146,7 +147,7 @@ def run_analysis(repo_id, job_id):
                 chunk="\n".join(lines[start:start+40])
                 if chunk.strip(): specs.append((chunk,start+1,min(len(lines),start+40)))
                 if start+40>=len(lines): break
-            return [(c[0],c[1],c[2],emb) for c,emb in zip(specs, ai_mod.embed_texts([c[0] for c in specs]))]
+            return [(c[0],c[1],c[2],emb) for c,emb in zip(specs, ai_mod.embed_texts([c[0] for c in specs], local_only=not repo.llm_enabled))]
         def _persist(path, prof, method, chunks):
             f=file_objs[path][0]
             if prof is None:
@@ -205,6 +206,8 @@ def run_analysis(repo_id, job_id):
             except AnalysisCancelled:
                 stop.set(); ex.shutdown(wait=False, cancel_futures=True); raise
             ex.shutdown(wait=True)
+        _delta=ai_mod.usage_delta(usage_start)
+        repo.llm_calls_total=(repo.llm_calls_total or 0)+_delta["calls"]; repo.llm_tokens_total=(repo.llm_tokens_total or 0)+_delta["tokens"]
         job.stage="done"; job.progress=100; job.status="completed"; job.completed_at=now(); repo.status="completed"; repo.error=None
         db.commit()
     except AnalysisCancelled:
