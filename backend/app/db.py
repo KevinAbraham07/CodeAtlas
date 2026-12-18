@@ -3,8 +3,17 @@ from sqlalchemy import create_engine, String, JSON, LargeBinary, TypeDecorator
 from sqlalchemy.orm import declarative_base, sessionmaker
 from .core import Settings
 
-connect_args = {"check_same_thread": False} if Settings.DATABASE_URL.startswith("sqlite") else {}
+connect_args = {"check_same_thread": False, "timeout": 30} if Settings.DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(Settings.DATABASE_URL, connect_args=connect_args, future=True)
+
+if Settings.DATABASE_URL.startswith("sqlite"):
+    from sqlalchemy import event
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _record):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")  # readers don't block behind analysis writes
+        cur.execute("PRAGMA busy_timeout=30000")
+        cur.close()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 class VectorType(TypeDecorator):

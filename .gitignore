@@ -36,6 +36,9 @@ pnpm-debug.log*
 
 # --- Databases / local data ---
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
 data/

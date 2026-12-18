@@ -437,9 +437,11 @@ def maybe_llm_report_overview(stats, provider=None, llm_enabled=True):
     system = ("Write a concise architecture overview of a software repository from the statistics provided. "
               "Use only the numbers and file paths given; do not invent files, counts or relationships. "
               "hotspot_notes may only mention files listed in potential_hotspots.")
-    user = "Repository statistics (JSON):\n" + json.dumps({k: stats.get(k) for k in
-        ("repository", "overview", "language_distribution", "directory_structure", "architectural_roles",
+    user = ("Repository statistics (JSON):\n" + json.dumps({k: stats.get(k) for k in
+        ("repository", "language_distribution", "directory_structure", "architectural_roles",
          "dependency_statistics", "most_depended_upon", "highest_fan_out", "potential_hotspots")}, default=str)[:9000]
+        + "\nWrite a fresh 2-4 sentence overview in your own words from these statistics. "
+          "Do not copy a stats line verbatim.")
     try:
         data = prov.complete_json(system, user, "report_overview", REPORT_SCHEMA,
                                   model=getattr(prov, "chat_model", None), reasoning_effort="low")
