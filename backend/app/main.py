@@ -1,4 +1,4 @@
-import io, json, os, re, shutil, time
+import asyncio, io, json, os, re, shutil, time
 from collections import defaultdict, deque
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query, Request, BackgroundTasks
@@ -77,16 +77,43 @@ def logout(user=Depends(get_user)): return {"status":"logged out (client should 
 @app.get("/api/v1/auth/me")
 def me(user=Depends(get_user)): return {"id":user.id,"email":user.email,"created_at":user.created_at.isoformat() if user.created_at else None}
 
-def enqueue(repo_id, background: BackgroundTasks, db):
-    job=AnalysisJob(repository_id=repo_id,status="queued",stage="queued",progress=0); db.add(job); db.commit(); db.refresh(job)
+# Background work runs via asyncio.to_thread on a DETACHED task — never on the
+# event loop and never via request-scoped BackgroundTasks. A slow/stuck
+# analysis therefore cannot freeze the API.
+_tasks=set()
+def _spawn(fn, *args):
+    t=asyncio.create_task(asyncio.to_thread(fn,*args))
+    _tasks.add(t); t.add_done_callback(_tasks.discard)
+    return t
+
+def _create_job(db, repo_id, stage="queued"):
+    job=AnalysisJob(repository_id=repo_id,status="queued",stage=stage,progress=0); db.add(job); db.commit(); db.refresh(job)
     repo=db.query(Repository).filter_by(id=repo_id).first(); repo.status="processing"; db.commit()
+    return job
+
+def _dispatch_analysis(db, repo_id, job):
     if Settings.CELERY_ENABLED:
         try:
-            from .tasks import celery_app, analyze_repository
+            from .tasks import analyze_repository
             analyze_repository.delay(repo_id,job.id); return job
-        except Exception: pass  # fallback to in-process
-    background.add_task(run_analysis,repo_id,job.id)
+        except Exception: pass  # fallback to in-process thread
+    _spawn(run_analysis,repo_id,job.id)
     return job
+
+def sweep_orphaned_jobs(db):
+    """At startup (in-process mode), queued/processing jobs belong to a dead
+    worker — mark them failed instead of leaving the UI spinning forever."""
+    if Settings.CELERY_ENABLED: return 0
+    n=0
+    for job in db.query(AnalysisJob).filter(AnalysisJob.status.in_(("queued","processing"))).all():
+        job.status="failed"; job.stage="failed"
+        job.error_details={"error":"orphaned by server restart"}
+        job.completed_at=now(); n+=1
+        repo=db.query(Repository).filter_by(id=job.repository_id).first()
+        if repo and repo.status=="processing":
+            repo.status="failed"; repo.error="Analysis interrupted by server restart — please re-analyse"
+    if n: db.commit()
+    return n
 
 class GithubIn(BaseModel):
     repository_url: str; branch: str|None="main"; github_token: str|None=None; llm_enabled: bool|None=None
@@ -96,7 +123,7 @@ class RepoSettingsIn(BaseModel):
     model_config={"extra":"ignore"}
 
 @app.post("/api/v1/repositories/github",status_code=201)
-def import_github(body: GithubIn, req: Request, background: BackgroundTasks, user=Depends(get_user), db: Session=Depends(get_db)):
+async def import_github(body: GithubIn, req: Request, user=Depends(get_user), db: Session=Depends(get_db)):
     rate_limit(req,"import",20,60)
     try:
         owner,name=validate_github_url(body.repository_url); branch=validate_branch(body.branch or "main")
@@ -114,7 +141,7 @@ def import_github(body: GithubIn, req: Request, background: BackgroundTasks, use
             clone_and_analyze_repository.delay(repo.id,job.id,body.repository_url,branch,body.github_token)
             return {"repository_id":repo.id,"job_id":job.id,"name":repo.name,"status":repo.status,"branch":branch,"commit_sha":None}
         except Exception: pass
-    background.add_task(_clone_and_analyze,repo.id,job.id,body.repository_url,branch,body.github_token)
+    _spawn(_clone_and_analyze,repo.id,job.id,body.repository_url,branch,body.github_token)
     return {"repository_id":repo.id,"job_id":job.id,"name":repo.name,"status":repo.status,"branch":branch,"commit_sha":None}
 
 def _clone_and_analyze(repo_id, job_id, url, branch, token):
@@ -137,7 +164,7 @@ def _clone_and_analyze(repo_id, job_id, url, branch, token):
     run_analysis(repo_id,job_id)
 
 @app.post("/api/v1/repositories/upload",status_code=201)
-async def upload_zip(req: Request, background: BackgroundTasks, name: str=Form(None), llm_enabled: str=Form("true"), file: UploadFile=File(...), user=Depends(get_user), db: Session=Depends(get_db)):
+async def upload_zip(req: Request, name: str=Form(None), llm_enabled: str=Form("true"), file: UploadFile=File(...), user=Depends(get_user), db: Session=Depends(get_db)):
     rate_limit(req,"import",20,60)
     if not file.filename or not file.filename.lower().endswith(".zip"): raise HTTPException(422,"Only .zip uploads are supported")
     data=await file.read()
@@ -158,7 +185,7 @@ async def upload_zip(req: Request, background: BackgroundTasks, name: str=Form(N
     except Exception as e:
         shutil.rmtree(storage,ignore_errors=True); repo.status="failed"; repo.error=str(e); db.commit()
         raise HTTPException(422,f"Invalid archive: {e}")
-    job=enqueue(repo.id,background,db)
+    job=_dispatch_analysis(db,repo.id,_create_job(db,repo.id))
     return {"repository_id":repo.id,"job_id":job.id,"name":repo.name,"status":repo.status}
 
 @app.get("/api/v1/repositories")
@@ -190,10 +217,10 @@ def analysis_status(repo_id: str, user=Depends(get_user), db: Session=Depends(ge
     return {"repository_id":repo_id,"status":r.status,"error":r.error,"jobs":[{"id":j.id,"status":j.status,"stage":j.stage,"progress":j.progress,"error_details":j.error_details,"started_at":j.started_at.isoformat() if j.started_at else None,"completed_at":j.completed_at.isoformat() if j.completed_at else None} for j in jobs]}
 
 @app.post("/api/v1/repositories/{repo_id}/analyze",status_code=202)
-def reanalyze(repo_id: str, background: BackgroundTasks, user=Depends(get_user), db: Session=Depends(get_db)):
+async def reanalyze(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
     r=get_repo(db,repo_id,user)
     if not r.storage_path or not Path(r.storage_path).exists(): raise HTTPException(409,"Repository files not available for re-analysis")
-    job=enqueue(repo_id,background,db); return {"job_id":job.id,"status":job.status}
+    job=_dispatch_analysis(db,repo_id,_create_job(db,repo_id)); return {"job_id":job.id,"status":job.status}
 
 @app.post("/api/v1/jobs/{job_id}/stop")
 def stop_job(job_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
@@ -437,5 +464,8 @@ def report_generate(repo_id: str, user=Depends(get_user), db: Session=Depends(ge
 def startup():
     ensure_runtime_columns()
     Base.metadata.create_all(bind=engine)  # dev convenience; production uses Alembic (see docs/database.md)
+    _db=SessionLocal()
+    try: sweep_orphaned_jobs(_db)
+    finally: _db.close()
     # If DATABASE_URL is postgres in production, alembic upgrade is the intended path; create_all is idempotent-safe fallback for MVP boot.
     Path(Settings.STORAGE_DIR).mkdir(parents=True,exist_ok=True)
