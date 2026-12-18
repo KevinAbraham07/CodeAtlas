@@ -73,6 +73,13 @@ def test_full_flow(client):
     # stop on a completed job conflicts; unknown job 404s
     assert client.post(f"/api/v1/jobs/{job}/stop",headers=h).status_code==409
     assert client.post("/api/v1/jobs/nonexistent-id/stop",headers=h).status_code==404
+    # orphan sweep: a job left processing by a dead worker is marked failed at startup
+    from app.db import SessionLocal as _SL
+    from app.models import AnalysisJob as _AJ
+    from app.main import sweep_orphaned_jobs
+    _s=_SL(); _j=_s.query(_AJ).filter_by(id=job).first(); _j.status="processing"; _s.commit()
+    assert sweep_orphaned_jobs(_s)>=1
+    _s.refresh(_j); assert _j.status=="failed"; _s.close()
     assert client.delete(f"/api/v1/repositories/{repo}",headers=h).status_code==200
 
 def test_traversal_upload_rejected(client):
