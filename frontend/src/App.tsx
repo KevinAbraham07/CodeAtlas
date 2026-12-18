@@ -339,7 +339,7 @@ function DashboardStats({ id }: { id: string }) {
   const [search, setSearch] = useState('');
   const detail = useQuery({ queryKey: ['file', sel?.id], queryFn: () => api(`/api/v1/repositories/${id}/files/${sel!.id}`), enabled: !!sel });
   useEffect(() => {
-    if (sel) api(`/api/v1/repositories/${id}/files/${sel.id}/source`).then((d: any) => setSrc(d.content)).catch(() => setSrc('// source unavailable'));
+    if (sel) api(`/api/v1/repositories/${id}/files/${sel.id}/source`).then((d: any) => setSrc(d.content)).catch((e: any) => setSrc(`// ${e?.message || 'source unavailable'}`));
   }, [sel, id]);
   const langs = useMemo(() => Object.entries(st.data?.language_distribution || {}).map(([name, value]) => ({ name, value })), [st.data]);
   const filtered = (files.data?.files || []).filter((f: FileItem) => f.path.toLowerCase().includes(search.toLowerCase()));
@@ -678,13 +678,14 @@ function ChatView({ id }: { id: string }) {
 function ReportView({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['report', id], queryFn: () => api(`/api/v1/repositories/${id}/report`) });
   const qc = useQueryClient();
+  const [aiReport, setAiReport] = useState<any>(null);  // local state: survives report-query refetches
   const gen = useMutation({
     mutationFn: () => api(`/api/v1/repositories/${id}/report/generate`, { method: 'POST' }),
-    onSuccess: (d: any) => { qc.setQueryData(['report', id], d); qc.invalidateQueries({ queryKey: ['stats', id] }); qc.invalidateQueries({ queryKey: ['repo', id] }); },
+    onSuccess: (d: any) => { setAiReport(d); qc.invalidateQueries({ queryKey: ['stats', id] }); qc.invalidateQueries({ queryKey: ['repo', id] }); },
   });
   if (q.isLoading) return <p className="wait">Setting the report in type…</p>;
   if (q.isError) return <p className="err">{(q.error as Error).message}</p>;
-  const r = q.data;
+  const r = aiReport ?? q.data;
   const download = () => {
     const a = document.createElement('a');
     a.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(r, null, 2));
