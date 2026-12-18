@@ -152,9 +152,21 @@ def embed_query(text, local_only=False):
     return embed_texts([text], task_type="RETRIEVAL_QUERY", local_only=local_only)[0]
 
 # ------------------------------------------------------------- HTTP transport
+_HTTP_CLIENT = None
+def _http_client():
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT is None:
+        import httpx
+        _HTTP_CLIENT = httpx.Client(limits=httpx.Limits(max_keepalive_connections=20, max_connections=20))
+    return _HTTP_CLIENT
+
 def _http_post(url, headers, payload, timeout):
     import httpx
-    return httpx.post(url, headers=headers, json=payload, timeout=timeout)
+    # Shared client (connection pooling + one SSL context) — creating a fresh
+    # httpx.post per file rebuilds the SSL context every call (~1s CPU each).
+    # Per-phase timeouts: hung connect/pool fails in seconds; model read gets budget.
+    return _http_client().post(url, headers=headers, json=payload,
+                      timeout=httpx.Timeout(timeout, connect=min(10, timeout), pool=min(10, timeout)))
 
 def _sleep(seconds): time.sleep(seconds)
 
@@ -190,7 +202,7 @@ class OpenAICompatibleProvider:
         self.name = name; self.base_url = base_url.rstrip("/"); self.api_key = api_key
         self.model = model; self.chat_model = chat_model or model; self.strict = strict
         self.reasoning_effort = reasoning_effort; self.limiter = limiter
-    def _post(self, path, payload, retries=None, max_wait=30, est_tokens=1000):
+    def _post(self, path, payload, retries=None, max_wait=30, est_tokens=1000, timeout=None):
         if self.limiter: self.limiter.acquire(est_tokens)
         url = f"{self.base_url}{path}"
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
@@ -198,7 +210,7 @@ class OpenAICompatibleProvider:
         last = None
         for attempt in range(attempts):
             try:
-                resp = _http_post(url, headers, payload, Settings.AI_TIMEOUT)
+                resp = _http_post(url, headers, payload, timeout or Settings.AI_TIMEOUT)
                 if resp.status_code == 429 or resp.status_code >= 500:
                     wait = _retry_after(resp) or min(2 ** attempt, max_wait)
                     _sleep(min(wait, max_wait) + random.uniform(0, 0.5)); continue
@@ -209,7 +221,7 @@ class OpenAICompatibleProvider:
                 if attempt + 1 >= attempts: raise
                 _sleep(min(2 ** attempt, max_wait))
         raise RuntimeError(last or "provider request failed")
-    def complete_json(self, system, user, schema_name, schema, model=None, retries=None, reasoning_effort=None):
+    def complete_json(self, system, user, schema_name, schema, model=None, retries=None, reasoning_effort=None, timeout=None):
         use_model = model or self.model
         payload = {"model": use_model,
                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -223,7 +235,7 @@ class OpenAICompatibleProvider:
         else:
             payload["response_format"] = {"type": "json_object"}
         est = len(system) // 4 + len(user) // 4 + 400
-        data = self._post("/chat/completions", payload, retries=retries, max_wait=8 if retries else 30, est_tokens=est)
+        data = self._post("/chat/completions", payload, retries=retries, max_wait=8 if retries else 30, est_tokens=est, timeout=timeout)
         record_usage((data.get("usage") or {}).get("total_tokens") or est)
         content = data["choices"][0]["message"]["content"]
         return json.loads(content)
@@ -243,7 +255,7 @@ class GeminiProvider:
         last = None
         for attempt in range(max(1, Settings.AI_MAX_RETRIES)):
             try:
-                r = httpx.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=Settings.AI_TIMEOUT)
+                r = _http_post(url, {}, {"contents": [{"parts": [{"text": prompt}]}]}, Settings.AI_TIMEOUT)
                 if r.status_code == 429 or r.status_code >= 500:
                     _sleep(min(2 ** attempt, 30)); continue
                 r.raise_for_status()
@@ -408,7 +420,7 @@ def maybe_llm_profile(path, lang, source, symbols, deps_paths, docstring="", dep
     user = build_file_context(path, lang, source, symbols, deps_paths, dependents, dep_purposes)
     try:
         data = prov.complete_json(system, user, "file_profile", PROFILE_SCHEMA,
-                                  retries=Settings.AI_PROFILE_RETRIES, reasoning_effort="low")
+                                  retries=Settings.AI_PROFILE_RETRIES, reasoning_effort="low", timeout=30)
         prof = validate_profile(FileProfileOut(**data), symbols)
         if not prof.evidence: prof.evidence = det.evidence
         return prof, f"llm:{prov.name}:{prov.model}:{PROMPT_VERSION}"
