@@ -7,9 +7,11 @@ Python / JavaScript / TypeScript repositories; LLMs (optional) only interpret al
 ```bash
 cp .env.example .env   # defaults: SQLite, AI_PROVIDER=none
 cd backend && pip install -r requirements.txt
-uvicorn app.main:app --reload --reload-dir app --port 8000   # http://localhost:8000/docs
-# NOTE: always scope --reload-dir to app/ — watching all of backend/ makes the
-# reloader restart the worker mid-analysis (it sees data/ and *.db-wal churn).
+python run.py --reload   # scoped-reload dev launcher: http://localhost:8000/docs
+# NOTE: never use plain `uvicorn --reload` from backend/ — watching the whole
+# folder makes the reloader restart the worker mid-analysis (data/ clones and
+# *.db-wal churn). run.py scopes reload to app/ only. Opening
+# http://localhost:8000/ shows service info; /docs is the API reference.
 cd ../frontend && npm install && npm run dev # http://localhost:5173
 ```
 Register, import a GitHub URL or ZIP on the landing page, wait for analysis, then explore:
