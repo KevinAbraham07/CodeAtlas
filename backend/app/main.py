@@ -33,6 +33,12 @@ def rate_limit(req: Request, bucket="gen", limit=120, window=60):
 @app.get("/health")
 def health(): return {"status":"ok","version":"1.0.0"}
 
+@app.get("/")
+def root():
+    return {"service": "CodeAtlas API", "version": "1.0.0", "status": "ok",
+            "docs": "/docs", "frontend": "http://localhost:5173",
+            "ai": ai_mod.provider_status()}
+
 bearer=HTTPBearer(auto_error=False)
 def get_user(creds: HTTPAuthorizationCredentials=Depends(bearer), db: Session=Depends(get_db)):
     if not creds: raise HTTPException(401,"Authentication required")
