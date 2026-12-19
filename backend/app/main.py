@@ -36,7 +36,7 @@ def health(): return {"status":"ok","version":"1.0.0"}
 @app.get("/")
 def root():
     return {"service": "CodeAtlas API", "version": "1.0.0", "status": "ok",
-            "docs": "/docs", "frontend": "http://localhost:5173",
+            "docs": "/docs", "api_base": "/api/v1", "frontend": "http://localhost:5173",
             "ai": ai_mod.provider_status()}
 
 bearer=HTTPBearer(auto_error=False)

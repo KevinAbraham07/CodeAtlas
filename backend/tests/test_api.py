@@ -86,7 +86,7 @@ def test_root_endpoint(client):
     r=client.get("/")
     assert r.status_code==200
     j=r.json()
-    assert j["service"]=="CodeAtlas API" and j["docs"]=="/docs" and "configured" in j["ai"]
+    assert j["service"]=="CodeAtlas API" and j["docs"]=="/docs" and j["api_base"]=="/api/v1" and "configured" in j["ai"]
 
 def test_traversal_upload_rejected(client):
     h={"Authorization":"Bearer "+client.post("/api/v1/auth/login",json={"email":"a@test.dev","password":"password123"}).json()["access_token"]}
