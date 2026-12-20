@@ -3,6 +3,8 @@ import { Routes, Route, Link, useParams, useNavigate, NavLink, useSearchParams, 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ReactFlow, Background, Controls, MiniMap, ReactFlowProvider, useReactFlow, MarkerType, type Node, type Edge } from '@xyflow/react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { api, j } from './api';
 import type { Repo, FileItem, Profile } from './types';
 import { Magnetic } from './components/Magnetic';
@@ -1348,7 +1350,22 @@ function ChatView({ id }: { id: string }) {
           {msgs.map((x, i) => (
             <div key={i} className={`letter ${x.role === 'user' ? 'you' : ''}`}>
               <div className="who">{x.role === 'user' ? 'You' : 'Atlas'}</div>
-              <p>{x.content}</p>
+              {x.role === 'user' ? (
+                <p>{x.content}</p>
+              ) : (
+                <div className="chat-md">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      a: ({ href, children }) => (
+                        <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
+                      ),
+                    }}
+                  >
+                    {x.content}
+                  </ReactMarkdown>
+                </div>
+              )}
               {x.citations?.map((c: any, ci: number) => (
                 <Link key={ci} to={`/app/${id}?file=${encodeURIComponent(c.path)}`} className="cite">
                   {c.path}

@@ -1954,6 +1954,104 @@ select.field {
   white-space: pre-wrap;
 }
 
+/* Rendered Markdown for Atlas answers */
+.chat-md {
+  margin-top: 0.4rem;
+  font-size: 0.98rem;
+  line-height: 1.65;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.chat-md > *:first-child { margin-top: 0; }
+.chat-md > *:last-child { margin-bottom: 0; }
+
+.chat-md p { margin: 0.55rem 0; white-space: normal; }
+.chat-md strong { color: #fff; font-weight: 700; }
+.chat-md em { color: var(--soft); }
+
+.chat-md code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  background: var(--bg-panel);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 0.08rem 0.35rem;
+  color: var(--cyan);
+}
+
+.chat-md pre {
+  background: var(--bg-panel);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 0.8rem 1rem;
+  overflow-x: auto;
+  margin: 0.7rem 0;
+}
+
+.chat-md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.chat-md ul,
+.chat-md ol {
+  margin: 0.5rem 0;
+  padding-left: 1.45rem;
+}
+
+.chat-md li { margin: 0.28rem 0; }
+.chat-md li::marker { color: var(--cyan); font-weight: 600; }
+
+.chat-md h1, .chat-md h2, .chat-md h3, .chat-md h4 {
+  font-family: var(--display);
+  margin: 1rem 0 0.45rem;
+  line-height: 1.25;
+}
+.chat-md h1 { font-size: 1.35rem; }
+.chat-md h2 { font-size: 1.2rem; }
+.chat-md h3 { font-size: 1.08rem; }
+.chat-md h4 { font-size: 1rem; }
+
+.chat-md a { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; }
+.chat-md a:hover { color: var(--mint); }
+
+.chat-md blockquote {
+  margin: 0.7rem 0;
+  padding: 0.2rem 0 0.2rem 0.9rem;
+  border-left: 3px solid var(--cyan);
+  color: var(--soft);
+}
+
+.chat-md table {
+  border-collapse: collapse;
+  margin: 0.7rem 0;
+  font-size: 0.9rem;
+  display: block;
+  overflow-x: auto;
+}
+
+.chat-md th, .chat-md td {
+  border: 1px solid var(--rule);
+  padding: 0.4rem 0.65rem;
+  text-align: left;
+}
+
+.chat-md th {
+  background: var(--bg-panel);
+  font-weight: 600;
+}
+
+.chat-md hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 1rem 0;
+}
+
 .cite {
   display: inline-block;
   margin-top: 0.45rem;
