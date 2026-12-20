@@ -1,5 +1,7 @@
 # CodeAtlas
 
+**Live demo:** https://code-atlas28.vercel.app · API: https://codeatlas-api-419l.onrender.com (free tier — first load after idle may take ~1 minute while the backend wakes)
+
 AI-powered codebase intelligence: deterministic static analysis builds a file dependency graph for
 Python / JavaScript / TypeScript repositories; LLMs (optional) only interpret already-extracted facts.
 
@@ -56,7 +58,9 @@ cd frontend && npm run build                   # type-check + production build
 ## Known deviations / limitations
 - JS/TS parsing uses a line-aware lexical extractor instead of tree-sitter (portability on Windows);
   covers ESM/CJS/require/dynamic/re-exports/type-only. Complex computed imports become DYNAMIC/unresolved, never fabricated.
-- `code_chunks.embedding` is pgvector `VECTOR(256)` on PostgreSQL, JSON fallback on SQLite; retrieval is cosine in-process (fine for MVP scale).
+- `code_chunks.embedding` is pgvector `VECTOR(768)` on PostgreSQL (indexed cosine ordering), JSON fallback on SQLite with in-process cosine (fine for MVP scale).
 - Alembic initial migration creates schema from SQLAlchemy metadata; production boot also `create_all` (idempotent) — see docs/database.md.
 - Auth tokens are stateless JWTs (logout = client discards token; no server blocklist in MVP).
-#
+
+## License
+MIT — see [LICENSE](LICENSE).
