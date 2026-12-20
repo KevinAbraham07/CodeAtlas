@@ -21,6 +21,9 @@ services:
   backend:
     build: ./backend
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql+psycopg://codeatlas:codeatlas@db:5432/codeatlas
       REDIS_URL: redis://redis:6379/0
@@ -39,6 +42,9 @@ services:
   worker:
     build: ./backend
     command: celery -A app.tasks.celery_app worker --loglevel=info
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql+psycopg://codeatlas:codeatlas@db:5432/codeatlas
       REDIS_URL: redis://redis:6379/0
