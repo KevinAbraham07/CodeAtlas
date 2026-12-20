@@ -225,7 +225,19 @@ def analysis_status(repo_id: str, user=Depends(get_user), db: Session=Depends(ge
 @app.post("/api/v1/repositories/{repo_id}/analyze",status_code=202)
 async def reanalyze(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
     r=get_repo(db,repo_id,user)
-    if not r.storage_path or not Path(r.storage_path).exists(): raise HTTPException(409,"Repository files not available for re-analysis")
+    if not r.storage_path or not Path(r.storage_path).exists():
+        # Ephemeral-storage hosts may have lost the clone: re-clone in background
+        if r.source_type=="github" and r.source_url:
+            job=_create_job(db,repo_id,stage="cloning repository")
+            if Settings.CELERY_ENABLED:
+                try:
+                    from .tasks import clone_and_analyze_repository
+                    clone_and_analyze_repository.delay(repo_id,job.id,r.source_url,r.branch or "main",None)
+                    return {"job_id":job.id,"status":job.status}
+                except Exception: pass
+            _spawn(_clone_and_analyze,repo_id,job.id,r.source_url,r.branch or "main",None)
+            return {"job_id":job.id,"status":job.status}
+        raise HTTPException(409,"Repository files not available for re-analysis")
     job=_dispatch_analysis(db,repo_id,_create_job(db,repo_id)); return {"job_id":job.id,"status":job.status}
 
 @app.post("/api/v1/jobs/{job_id}/stop")
@@ -288,11 +300,25 @@ def file_detail(repo_id: str,file_id: str, user=Depends(get_user), db: Session=D
     return {**file_out(f),"profile":profile_out(f.profile),"dependencies":direct_dependencies(g,f.path),"dependents":direct_dependents(g,f.path),
             "dependency_depth":depth_of(g,f.path)}
 
+def _ensure_repo_files(repo):
+    """Free-tier hosts have ephemeral filesystems: a spin-down wipes cloned
+    sources while DB profiles persist. Lazily re-clone GitHub repos on demand."""
+    dest=Path(repo.storage_path)
+    if dest.exists() and any(dest.iterdir()): return True
+    if repo.source_type!="github" or not repo.source_url: return False
+    try:
+        clone_github(repo.source_url, repo.branch or "main", dest)
+        return dest.exists()
+    except Exception:
+        return False
+
 @app.get("/api/v1/repositories/{repo_id}/files/{file_id}/source")
 def file_source(repo_id: str,file_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
     f=get_file(db,repo_id,file_id,user); repo=get_repo(db,repo_id,user)
     p=Path(repo.storage_path)/f.path
-    if not p.exists(): raise HTTPException(404,"Source unavailable")
+    if not p.exists():
+        if _ensure_repo_files(repo) and p.exists(): pass
+        else: raise HTTPException(404,"Source unavailable")
     return {"file_id":f.id,"path":f.path,"language":f.language,"content":redact(p.read_text(errors="ignore")),"lines":p.read_text(errors="ignore").count("\n")+1}
 
 @app.get("/api/v1/repositories/{repo_id}/files/{file_id}/dependencies")
