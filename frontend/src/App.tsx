@@ -1506,12 +1506,6 @@ function ReportView({ id }: { id: string }) {
           <p>
             <strong>Roles</strong> {pairs(r.architectural_roles) || '—'}
           </p>
-          {r.llm && (
-            <p>
-              <strong>AI usage</strong> {r.llm.enabled ? 'enabled' : 'disabled'} · {r.llm.calls_total ?? 0} calls · ~
-              {((r.llm.tokens_total ?? 0) / 1000).toFixed(1)}k tokens recorded
-            </p>
-          )}
         </div>
 
         {!!r.hotspot_notes?.length && (

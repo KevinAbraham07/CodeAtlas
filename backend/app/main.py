@@ -474,7 +474,6 @@ def report(repo_id: str, user=Depends(get_user), db: Session=Depends(get_db)):
             "most_depended_upon":m["most_depended_upon"],"highest_fan_out":m["highest_fan_out"],"disconnected_components":[c for c in m["components"] if c["size"]==1][:20],
             "components":m["components"],"potential_hotspots":hotspots,
             "overview_source":"deterministic","hotspot_notes":[],
-            "llm":{"enabled":bool(getattr(repo,"llm_enabled",True)),"calls_total":getattr(repo,"llm_calls_total",0) or 0,"tokens_total":getattr(repo,"llm_tokens_total",0) or 0},
             "important_files":[{"path":x["path"],"reason":x} for x in m["most_depended_upon"][:10]]}
 
 @app.post("/api/v1/repositories/{repo_id}/report/generate")
@@ -487,7 +486,6 @@ def report_generate(repo_id: str, user=Depends(get_user), db: Session=Depends(ge
     _d=ai_mod.usage_delta(_start)
     if _d["calls"]:
         _r.llm_calls_total=(getattr(_r,"llm_calls_total",0) or 0)+_d["calls"]; _r.llm_tokens_total=(getattr(_r,"llm_tokens_total",0) or 0)+_d["tokens"]; db.commit()
-        data["llm"]={"enabled":bool(getattr(_r,"llm_enabled",True)),"calls_total":_r.llm_calls_total,"tokens_total":_r.llm_tokens_total}
     if overview:
         data["overview"]=overview; data["hotspot_notes"]=notes; data["overview_source"]=method
     return data
