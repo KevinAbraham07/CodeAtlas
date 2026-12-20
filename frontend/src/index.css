@@ -934,6 +934,49 @@ select.field {
   to { transform: rotate(360deg); }
 }
 
+.profile-pending-title {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.profile-pending .btn-spinner {
+  margin-right: 0;
+  color: var(--cyan);
+}
+
+.profile-empty-note {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--soft);
+  line-height: 1.5;
+}
+
+.profile-empty-note strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.profile-enter {
+  animation: profile-in 0.35s ease both;
+}
+
+@keyframes profile-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .job {
   border-top: 1px solid var(--rule);
   background: var(--bg-elevated);

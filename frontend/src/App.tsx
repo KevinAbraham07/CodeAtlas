@@ -713,6 +713,12 @@ function DashboardStats({ id, zen, handoff = false }: { id: string; zen: boolean
     enabled: !!sel,
   });
 
+  const analysisQ = useQuery({
+    queryKey: ['analysis', id],
+    queryFn: () => api(`/api/v1/repositories/${id}/analysis`),
+  });
+  const analyzing = ['queued', 'processing'].includes(analysisQ.data?.jobs?.[0]?.status || '');
+
   useEffect(() => {
     if (sel) {
       setHighlightRange(null);
@@ -839,12 +845,20 @@ function DashboardStats({ id, zen, handoff = false }: { id: string; zen: boolean
         <section className="dossier">
           {!sel ? (
             <p className="soft tiny">Select a file to see its structural dossier.</p>
-          ) : detail.isLoading ? (
-            <p className="wait" style={{ marginTop: 0 }}>
-              Reading dossier…
-            </p>
+          ) : detail.isLoading || detail.isFetching ? (
+            <div className="profile-pending" aria-busy="true">
+              <p className="profile-pending-title">
+                <span className="btn-spinner" aria-hidden /> Reading dossier…
+              </p>
+              <div className="skel" style={{ height: 18, width: '62%', marginTop: '0.9rem' }} />
+              <div className="skel" style={{ height: 13, width: '92%', marginTop: '0.55rem' }} />
+              <div className="skel" style={{ height: 13, width: '85%', marginTop: '0.45rem' }} />
+              <div className="skel" style={{ height: 13, width: '70%', marginTop: '0.45rem' }} />
+              <div className="skel" style={{ height: 13, width: '44%', marginTop: '0.9rem' }} />
+              <div className="skel" style={{ height: 13, width: '80%', marginTop: '0.45rem' }} />
+            </div>
           ) : (
-            <FileProfileView f={sel} d={detail.data} onJump={(start, end) => setHighlightRange([start, end])} />
+            <FileProfileView f={sel} d={detail.data} analyzing={analyzing} onJump={(start, end) => setHighlightRange([start, end])} />
           )}
         </section>
       </div>
@@ -855,26 +869,68 @@ function DashboardStats({ id, zen, handoff = false }: { id: string; zen: boolean
 function FileProfileView({
   f,
   d,
+  analyzing = false,
   onJump,
 }: {
   f: FileItem;
   d: any;
+  analyzing?: boolean;
   onJump: (start: number, end: number) => void;
 }) {
   const p: Profile = d?.profile;
+  const pending =
+    analyzing || ['pending', 'parsed', 'queued', 'processing'].includes(f.analysis_status);
+  const noProfile = !p || (!p.purpose && f.analysis_status !== 'completed');
+
+  if (noProfile && pending) {
+    return (
+      <div className="profile-pending" aria-busy="true">
+        <h3>{f.path}</h3>
+        <p className="tiny soft mono" style={{ marginTop: '0.3rem' }}>
+          {f.language} · {f.analysis_status} · {f.size_bytes} bytes
+        </p>
+        <p className="profile-pending-title" style={{ marginTop: '1rem' }}>
+          <span className="btn-spinner" aria-hidden /> Generating profile…
+        </p>
+        <div className="skel" style={{ height: 16, width: '58%', marginTop: '0.8rem' }} />
+        <div className="skel" style={{ height: 12, width: '90%', marginTop: '0.5rem' }} />
+        <div className="skel" style={{ height: 12, width: '78%', marginTop: '0.4rem' }} />
+        <p className="tiny soft" style={{ marginTop: '0.9rem' }}>
+          This file has been parsed — its explanation is being generated. It will appear here automatically.
+        </p>
+      </div>
+    );
+  }
+
+  if (noProfile) {
+    const reason = f.parse_error
+      ? ` — ${f.parse_error}`
+      : f.analysis_status === 'unsupported'
+        ? ' — unsupported language'
+        : f.analysis_status === 'skipped-large'
+          ? ' — file too large to analyse'
+          : '';
+    return (
+      <div className="profile-enter">
+        <h3>{f.path}</h3>
+        <p className="tiny soft mono" style={{ marginTop: '0.3rem' }}>
+          {f.language} · {f.analysis_status} · {f.size_bytes} bytes
+        </p>
+        <div className="profile-empty-note">
+          <strong>No profile available for this file{reason}.</strong>
+          <span>It remains fully browsable in the source viewer and dependency graph.</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div>
+    <div className="profile-enter">
       <h3>{f.path}</h3>
       <p className="tiny soft mono" style={{ marginTop: '0.3rem' }}>
         {f.language} · {f.analysis_status} · {f.size_bytes} bytes
       </p>
-      {!p || (!p.purpose && f.analysis_status !== 'completed') ? (
-        <p className="err">
-          No profile generated ({f.analysis_status}
-          {f.parse_error ? `: ${f.parse_error}` : ''}). Shown honestly without fabricated explanation.
-        </p>
-      ) : (
-        <>
+      <>
           <p className="role">{p.architectural_role || '—'}</p>
           <p>{p.purpose}</p>
           <p className="soft">{p.contribution}</p>
@@ -919,7 +975,6 @@ function FileProfileView({
             method: {p.generation_method} · depth {d.dependency_depth}
           </p>
         </>
-      )}
     </div>
   );
 }
