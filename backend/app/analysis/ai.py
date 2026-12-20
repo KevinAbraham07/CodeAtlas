@@ -418,7 +418,12 @@ def validate_profile(prof: FileProfileOut, symbols):
         clean.append(e)
     prof.evidence = clean[:10]
     if not prof.purpose or len(prof.purpose.strip()) < 10: raise ValueError("profile purpose too weak")
-    if not prof.architectural_role.strip(): prof.architectural_role = "Module"
+    if not prof.architectural_role.strip():
+        prof.architectural_role = "Module"
+    elif len(prof.architectural_role) > 100:
+        # Keep the first sentence/clause within legacy column limits on older DBs
+        cut = prof.architectural_role[:100]
+        prof.architectural_role = cut.rsplit(" ", 1)[0] if " " in cut else cut
     return prof
 
 def maybe_llm_profile(path, lang, source, symbols, deps_paths, docstring="", dependents=None, dep_purposes=None, provider=None):

@@ -46,8 +46,8 @@ class FileProfile(Base):
     __tablename__="file_profiles"
     id=Column(String,primary_key=True,default=new_id); file_id=Column(String,ForeignKey("files.id",ondelete="CASCADE"),nullable=False,unique=True)
     purpose=Column(Text,nullable=True); contribution=Column(Text,nullable=True); responsibilities=Column(JSON,default=list)
-    architectural_role=Column(String(100),nullable=True); evidence=Column(JSON,default=list); profile_version=Column(String(20),default="1.0")
-    generation_method=Column(String(30),default="deterministic"); created_at=Column(DateTime(timezone=True),default=now)
+    architectural_role=Column(Text,nullable=True); evidence=Column(JSON,default=list); profile_version=Column(String(20),default="1.0")
+    generation_method=Column(String(120),default="deterministic"); created_at=Column(DateTime(timezone=True),default=now)
     file=relationship("RepoFile",back_populates="profile")
 
 class Dependency(Base):

@@ -30,6 +30,12 @@ def test_validate_profile_drops_hallucinated_evidence():
     assert [e.source_symbol for e in out.evidence] == ["Product"]
     assert out.evidence[0].line_start == 2
 
+def test_validate_profile_truncates_long_role():
+    prof = ai.FileProfileOut(purpose="A sufficiently long purpose.", contribution="c",
+        architectural_role="word " * 40, evidence=[])
+    out = ai.validate_profile(prof, [])
+    assert len(out.architectural_role) <= 100
+
 def test_answer_path_validation():
     allowed = {"src/models.py", "app.py"}
     assert ai.answer_paths_valid("See src/models.py and models.py", allowed)
