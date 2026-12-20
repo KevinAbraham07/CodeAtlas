@@ -1,0 +1,7 @@
+{$APP_DOMAIN:localhost} {
+	reverse_proxy frontend:5173
+}
+
+{$API_DOMAIN:localhost} {
+	reverse_proxy backend:8000
+}

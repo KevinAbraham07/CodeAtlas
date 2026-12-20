@@ -57,11 +57,33 @@ services:
       - db
       - redis
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     ports:
       - "5173:5173"
     depends_on:
       - backend
+  # Optional HTTPS terminator for a real domain (single-VM deploys):
+  #   APP_DOMAIN=app.example.com API_DOMAIN=api.example.com docker compose --profile https up -d
+  # DNS: app → server IP, api → server IP. Caddy obtains/renews certificates automatically.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
+      API_DOMAIN: ${API_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - frontend
+      - backend
 volumes:
   pgdata: {}
   repodata: {}
+  caddy_data: {}
