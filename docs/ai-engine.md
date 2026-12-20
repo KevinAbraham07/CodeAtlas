@@ -31,7 +31,7 @@ available, chars/4 estimate otherwise) and persisted per repo (`llm_calls_total`
 Copy `.env.example` to `.env` (repo root or `backend/.env` both load) and set e.g.:
 ```
 AI_PROVIDER=groq
-GROQ_API_KEY=gsk_...
+GROQ_API_KEY=<your-groq-key>
 GROQ_MODEL=openai/gpt-oss-20b
 GROQ_CHAT_MODEL=openai/gpt-oss-120b
 ```
