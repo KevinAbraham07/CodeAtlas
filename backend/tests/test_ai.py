@@ -95,6 +95,12 @@ def test_gemini_embed_batch_normalized(monkeypatch):
     assert req["taskType"] == "RETRIEVAL_DOCUMENT"
     assert "batchEmbedContents" in seen["url"]
 
+def test_fit_dim_pads_and_truncates():
+    assert ai._fit_dim([3.0, 4.0], 4) == [3.0, 4.0, 0.0, 0.0]
+    out = ai._fit_dim([1.0, 0.0, 0.0, 99.0], 2)
+    assert len(out) == 2 and abs(sum(x * x for x in out) - 1.0) < 1e-9
+    assert ai._fit_dim([1.0], None) == [1.0]
+
 def test_local_only_embeddings_skip_provider(monkeypatch):
     monkeypatch.setattr(Settings, "GEMINI_API_KEY", "gx")
     vec = ai.embed_texts(["hello world"], local_only=True)[0]

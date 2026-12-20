@@ -43,6 +43,13 @@ def ensure_runtime_columns():
                 if name not in cols:
                     conn.execute(text(f"ALTER TABLE repositories ADD COLUMN {name} {ddl}"))
 
+def ensure_pgvector_extension():
+    """Postgres needs CREATE EXTENSION vector before VECTOR columns can exist."""
+    if Settings.DATABASE_URL.startswith("postgresql"):
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+
 Base = declarative_base()
 def new_id(): return str(uuid.uuid4())
 def get_db():

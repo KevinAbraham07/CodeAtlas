@@ -130,12 +130,24 @@ def _gemini_embed(texts, task_type):
         record_usage(sum(len(t) // 4 for t in batch))
     return out
 
+def _target_dim():
+    """Postgres VECTOR column is fixed at 768; SQLite JSON accepts any dim."""
+    return 768 if Settings.DATABASE_URL.startswith("postgresql") else None
+
+def _fit_dim(vec, dim):
+    if dim is None: return vec
+    if len(vec) > dim: return _normalize(vec[:dim])
+    if len(vec) < dim: return vec + [0.0] * (dim - len(vec))
+    return vec
+
 def embed_texts(texts, task_type="RETRIEVAL_DOCUMENT", local_only=False):
-    """Gemini (free) > OpenAI > local hashing, unless local_only (repo opted out of AI)."""
+    """Gemini (free) > OpenAI > local hashing, unless local_only (repo opted out of AI).
+    All outputs are fitted to the Postgres column dimension when on Postgres."""
     if not texts: return []
     prov = "local" if local_only else _embedding_provider()
+    dim = _target_dim()
     try:
-        if prov == "gemini": return _gemini_embed(texts, task_type)
+        if prov == "gemini": return [_fit_dim(v, dim) for v in _gemini_embed(texts, task_type)]
         if prov == "openai" and Settings.OPENAI_API_KEY:
             r = _http_post("https://api.openai.com/v1/embeddings",
                            {"Authorization": f"Bearer {Settings.OPENAI_API_KEY}"},
@@ -143,10 +155,10 @@ def embed_texts(texts, task_type="RETRIEVAL_DOCUMENT", local_only=False):
             r.raise_for_status()
             by_index = sorted(r.json()["data"], key=lambda d: d["index"])
             record_usage(sum(len(t) // 4 for t in texts))
-            return [[round(float(x), 6) for x in d["embedding"]] for d in by_index]
+            return [_fit_dim(_normalize([float(x) for x in d["embedding"]]), dim) for d in by_index]
     except Exception:
         pass  # fall through to local — embeddings must never break analysis
-    return [embed_text(t) for t in texts]
+    return [embed_text(t, dim=dim or 256) for t in texts]
 
 def embed_query(text, local_only=False):
     return embed_texts([text], task_type="RETRIEVAL_QUERY", local_only=local_only)[0]

@@ -10,7 +10,7 @@ from sqlalchemy import func
 
 # EmailStr needs email-validator; use plain str validation instead to avoid dep
 try:
-    from .db import Base, engine, get_db, SessionLocal, ensure_runtime_columns
+    from .db import Base, engine, get_db, SessionLocal, ensure_runtime_columns, ensure_pgvector_extension
 except Exception: raise
 from .core import Settings, hash_password, verify_password, make_token, read_token, now, redact
 from .models import User, Repository, AnalysisJob, RepoFile, FileProfile, Dependency, CodeChunk, ChatSession, ChatMessage
@@ -469,6 +469,7 @@ def report_generate(repo_id: str, user=Depends(get_user), db: Session=Depends(ge
 @app.on_event("startup")
 def startup():
     ensure_runtime_columns()
+    ensure_pgvector_extension()
     Base.metadata.create_all(bind=engine)  # dev convenience; production uses Alembic (see docs/database.md)
     _db=SessionLocal()
     try: sweep_orphaned_jobs(_db)
