@@ -1603,6 +1603,86 @@ select.field {
   margin-left: auto;
 }
 
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--soft);
+  flex: none;
+  width: 100%;
+}
+
+.graph-legend .sw {
+  display: inline-block;
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 2px;
+  margin-right: 0.35rem;
+  vertical-align: -1px;
+}
+
+.graph-legend .folder-swatch {
+  background: #8a6d3b;
+}
+
+.graph-legend .lg-import { color: #8296b3; }
+.graph-legend .lg-reexport { color: #a78bfa; }
+.graph-legend .lg-dynamic { color: #fb923c; }
+
+.rf-folder {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.7rem;
+  color: #e8c98a;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+}
+
+.rf-folder-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rf-folder-count {
+  color: #a98d5f;
+  font-size: 0.7rem;
+  flex: none;
+}
+
+.graph-zoom-btns {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  z-index: 6;
+  display: flex;
+  gap: 0.35rem;
+}
+
+.graph-zoom-btns button {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--stroke);
+  background: var(--bg-panel);
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.graph-zoom-btns button:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
 .split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;

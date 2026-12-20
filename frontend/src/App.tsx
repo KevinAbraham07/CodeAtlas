@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Routes, Route, Link, useParams, useNavigate, NavLink, useSearchParams, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ReactFlow, Background, Controls, MiniMap, type Node, type Edge } from '@xyflow/react';
+import { ReactFlow, Background, Controls, MiniMap, ReactFlowProvider, useReactFlow, MarkerType, type Node, type Edge } from '@xyflow/react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { api, j } from './api';
 import type { Repo, FileItem, Profile } from './types';
@@ -924,6 +924,45 @@ function FileProfileView({
   );
 }
 
+function FolderNode({ data }: any) {
+  return (
+    <div className="rf-folder">
+      <span className="rf-folder-name">📁 {data.label}</span>
+      <span className="rf-folder-count">{data.count} files</span>
+    </div>
+  );
+}
+const graphNodeTypes = { folder: FolderNode };
+
+function GraphCanvas({ nodes, edges, onSelect }: { nodes: Node[]; edges: Edge[]; onSelect: (n: any) => void }) {
+  const rf = useReactFlow();
+  return (
+    <div style={{ position: 'relative', height: '100%', width: '100%' }}>
+      <div className="graph-zoom-btns">
+        <button onClick={() => rf.zoomIn()} title="Zoom in">+</button>
+        <button onClick={() => rf.zoomOut()} title="Zoom out">−</button>
+        <button onClick={() => rf.fitView({ padding: 0.12 })} title="Fit whole tree">⤢</button>
+      </div>
+      <ReactFlow
+        className="atlas-flow"
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={graphNodeTypes}
+        onNodeClick={(_, n) => { if (!String(n.id).startsWith('folder:')) onSelect(n); }}
+        fitView
+        fitViewOptions={{ padding: 0.12 }}
+        minZoom={0.08}
+        maxZoom={2.5}
+        defaultEdgeOptions={{ type: 'smoothstep' }}
+      >
+        <Background color="#223146" gap={24} size={1.2} />
+        <Controls showZoom showFitView />
+        <MiniMap maskColor="rgba(7,10,15,0.72)" nodeColor={(n: any) => n.type === 'folder' ? '#c98b3a' : langColor(String((n.data as any)?.language || ''))} />
+      </ReactFlow>
+    </div>
+  );
+}
+
 function GraphView({ id }: { id: string }) {
   const [lang, setLang] = useState('');
   const [rel, setRel] = useState('');
@@ -951,33 +990,83 @@ function GraphView({ id }: { id: string }) {
     enabled: !!sel,
   });
 
-  const nodes: Node[] = (q.data?.nodes || []).map((n: any, i: number) => ({
-    id: n.path,
-    position: { x: (i % 10) * 245, y: Math.floor(i / 10) * 125 },
-    data: { label: `${n.path.split('/').pop()} (${n.in_degree}←)`, language: n.language },
-    style: {
-      background: '#101722',
-      color: '#e8f0f7',
-      border: sel?.id === n.path ? '1.5px solid #22d3ee' : '1px solid #28374c',
-      borderLeft: `4px solid ${langColor(n.language)}`,
-      borderRadius: 2,
-      fontSize: 11.5,
-      fontFamily: 'JetBrains Mono, monospace',
-      width: 210,
-      padding: '7px 9px',
-      boxShadow: sel?.id === n.path ? '0 0 18px rgba(34, 211, 238, 0.25)' : 'none',
-    },
-  }));
-
-  const edges: Edge[] = (q.data?.edges || []).map((e: any, i: number) => ({
-    id: String(i),
-    source: e.source,
-    target: e.target,
-    label: e.relationship_type === 'DYNAMIC_IMPORT' ? 'dynamic' : undefined,
-    animated: e.relationship_type === 'DYNAMIC_IMPORT',
-    style: { stroke: e.relationship_type === 'DYNAMIC_IMPORT' ? '#22d3ee' : '#4a5f7a', strokeWidth: 1.25 },
-    labelStyle: { fill: '#22d3ee', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
-  }));
+  // ── Directory-tree layout: folder containers nested by depth, files inside ──
+  const { nodes, edges } = useMemo(() => {
+    const raw: any[] = q.data?.nodes || [];
+    const rawEdges: any[] = q.data?.edges || [];
+    const byFolder = new Map<string, any[]>();
+    for (const n of raw) {
+      const f = n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '(root)';
+      if (!byFolder.has(f)) byFolder.set(f, []);
+      byFolder.get(f)!.push(n);
+    }
+    const depthOf = (f: string) => (f === '(root)' ? 0 : f.split('/').length - 1);
+    const folders = [...byFolder.entries()].sort(([a], [b]) => depthOf(a) - depthOf(b) || a.localeCompare(b));
+    const colY = new Map<number, number>();
+    const folderNodes: Node[] = [];
+    const fileNodes: Node[] = [];
+    const FOLDER_W = 274, ROW_H = 34, HEAD_H = 40;
+    for (const [folder, files] of folders) {
+      const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
+      const depth = depthOf(folder);
+      const y = colY.get(depth) || 16;
+      const h = HEAD_H + sorted.length * ROW_H + 10;
+      colY.set(depth, y + h + 26);
+      const fid = `folder:${folder}`;
+      folderNodes.push({
+        id: fid, type: 'folder',
+        position: { x: 16 + depth * (FOLDER_W + 44), y },
+        data: { label: folder === '(root)' ? 'root' : folder, count: sorted.length },
+        style: { width: FOLDER_W, height: h, background: 'rgba(46,32,14,0.55)', border: '1.5px dashed #8a6d3b', borderRadius: 10, zIndex: -1 },
+      });
+      sorted.forEach((n: any, i: number) => {
+        const selected = sel?.id === n.path;
+        let opacity = 1;
+        fileNodes.push({
+          id: n.path, parentId: fid, extent: 'parent', draggable: false,
+          position: { x: 12, y: HEAD_H + i * ROW_H },
+          data: { label: `${n.path.split('/').pop()} (${n.in_degree}←)`, language: n.language },
+          style: {
+            width: FOLDER_W - 24, height: 28,
+            display: 'flex', alignItems: 'center',
+            background: selected ? '#123142' : '#101722',
+            color: '#e8f0f7', opacity,
+            border: selected ? '1.5px solid #22d3ee' : '1px solid #28374c',
+            borderLeft: `5px solid ${langColor(n.language)}`,
+            borderRadius: 6, fontSize: 11,
+            fontFamily: 'JetBrains Mono, monospace',
+            boxShadow: selected ? '0 0 18px rgba(34, 211, 238, 0.35)' : 'none',
+          },
+        });
+      });
+    }
+    // Neighbour dimming when a file is selected
+    if (sel) {
+      const keep = new Set<string>([sel.id]);
+      for (const e of rawEdges) if (e.source === sel.id || e.target === sel.id) { keep.add(e.source); keep.add(e.target); }
+      fileNodes.forEach(n => { if (!keep.has(n.id)) (n.style as any).opacity = 0.16; });
+    }
+    const edgeStyle = (rel: string, hot: boolean) =>
+      rel === 'DYNAMIC_IMPORT'
+        ? { stroke: '#fb923c', strokeWidth: hot ? 2.4 : 1.6 }
+        : rel === 'REEXPORTS'
+          ? { stroke: '#a78bfa', strokeWidth: hot ? 2.2 : 1.4, strokeDasharray: '7 5' }
+          : { stroke: hot ? '#22d3ee' : '#8296b3', strokeWidth: hot ? 2.4 : 1.3 };
+    const edgeColor = (rel: string, hot: boolean) =>
+      hot ? '#22d3ee' : rel === 'DYNAMIC_IMPORT' ? '#fb923c' : rel === 'REEXPORTS' ? '#a78bfa' : '#8296b3';
+    const edges: Edge[] = rawEdges.map((e: any, i: number) => {
+      const hot = !!sel && (e.source === sel.id || e.target === sel.id);
+      return {
+        id: String(i), source: e.source, target: e.target,
+        label: e.relationship_type === 'DYNAMIC_IMPORT' ? 'dynamic' : undefined,
+        animated: e.relationship_type === 'DYNAMIC_IMPORT',
+        markerEnd: { type: MarkerType.ArrowClosed, color: edgeColor(e.relationship_type, hot), width: 14, height: 14 },
+        style: { ...edgeStyle(e.relationship_type, hot), opacity: sel && !hot ? 0.14 : 1 },
+        labelStyle: { fill: '#fb923c', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
+      };
+    });
+    return { nodes: [...folderNodes, ...fileNodes], edges };
+  }, [q.data, sel]);
 
   return (
     <div className="graph-shell">
@@ -1002,7 +1091,16 @@ function GraphView({ id }: { id: string }) {
           <option>DYNAMIC_IMPORT</option>
         </select>
         <span className="count">
-          {q.data?.total_nodes || 0} nodes · {q.data?.total_edges || 0} edges
+          {q.data?.total_nodes || 0} files · {q.data?.total_edges || 0} edges
+        </span>
+        <span className="graph-legend">
+          <span><i className="sw folder-swatch" /> folder</span>
+          <span><i className="sw" style={{ background: langColor('python') }} /> Python</span>
+          <span><i className="sw" style={{ background: langColor('typescript') }} /> TypeScript</span>
+          <span><i className="sw" style={{ background: langColor('javascript') }} /> JavaScript</span>
+          <span className="lg-import">— imports</span>
+          <span className="lg-reexport">╌ re-exports</span>
+          <span className="lg-dynamic">— dynamic import</span>
         </span>
       </div>
 
@@ -1016,21 +1114,9 @@ function GraphView({ id }: { id: string }) {
       ) : (
         <div className="split">
           <div className="canvas">
-            <ReactFlow
-              className="atlas-flow"
-              nodes={nodes}
-              edges={edges}
-              onNodeClick={(_, n) => setSel(n)}
-              fitView
-              defaultEdgeOptions={{ type: 'smoothstep' }}
-            >
-              <Background color="#1e2a3b" gap={24} size={1.2} />
-              <Controls />
-              <MiniMap
-                maskColor="rgba(7,10,15,0.72)"
-                nodeColor={n => langColor(String((n.data as any)?.language || ''))}
-              />
-            </ReactFlow>
+            <ReactFlowProvider>
+              <GraphCanvas nodes={nodes} edges={edges} onSelect={setSel} />
+            </ReactFlowProvider>
           </div>
           <aside className="side">
             <p className="kicker">2-Hop Neighbourhood</p>
