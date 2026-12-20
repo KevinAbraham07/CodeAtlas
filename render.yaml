@@ -1,0 +1,32 @@
+# Render Blueprint — free-tier friendly single web service.
+# NOTE: no background worker / Redis on free (workers are paid-only on Render);
+# the API dispatches analysis in-process (CELERY_ENABLED=false). Spin-downs lose
+# the local clone cache — the API lazily re-clones GitHub repos on demand.
+# Database: use Neon free Postgres with pgvector (DATABASE_URL) — Render's free
+# Postgres expires after 30 days.
+services:
+  - type: web
+    name: codeatlas-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false  # Neon (or Render) Postgres URL: postgresql+psycopg://...
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://codeatlas-web.vercel.app  # <- your Vercel domain
+      - key: CELERY_ENABLED
+        value: "false"
+      - key: AI_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AI_PROFILE_WORKERS
+        value: "2"
+      - key: STORAGE_DIR
+        value: /tmp/codeatlas-repos
