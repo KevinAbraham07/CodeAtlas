@@ -1252,7 +1252,7 @@ function ImpactView({ id }: { id: string }) {
             isActive={m.isPending}
             disabled={!fid}
             onClick={() => m.mutate()}
-            stages={['Walking reverse edges…', 'Scoring transitive reach…', 'Mapping test targets…']}
+            stages={['Walking reverse edges…', 'Scoring transitive reach…', 'Scoring blast radius…']}
           />
         </div>
 
@@ -1297,14 +1297,6 @@ function ImpactView({ id }: { id: string }) {
                 </p>
               ))}
             </div>
-            {!!m.data.suggested_tests?.length && (
-              <div className="why">
-                <h4>Suggested tests to run</h4>
-                <p className="mono" style={{ color: 'var(--mint)' }}>
-                  {m.data.suggested_tests.join(', ')}
-                </p>
-              </div>
-            )}
             {!m.data.affected_count && (
               <p className="soft" style={{ marginTop: '1rem' }}>
                 Nothing depends on this file within the detected internal imports.

@@ -24,9 +24,17 @@ docker compose up --build
 ```
 Backend runs `alembic upgrade head` then uvicorn; a Celery worker consumes analysis jobs from Redis.
 
+## Live deployment (free tier)
+Frontend on Vercel (`frontend/`, `VITE_API_URL` = backend URL), backend on Render
+(`render.yaml` blueprint, Docker), database on Neon Postgres with pgvector.
+Render's free tier has no background workers, so the API runs jobs in-process
+(`CELERY_ENABLED=false`); cloned sources lost on spin-down are lazily re-cloned
+for GitHub repos. See `docs/deployment.md` for the step-by-step.
+
 ## Environment variables
 See `.env.example`: `DATABASE_URL`, `REDIS_URL`, `CELERY_ENABLED`, `JWT_SECRET`, `STORAGE_DIR`,
-`AI_PROVIDER` (`none|openai|gemini`), provider keys/models, upload limits, `CORS_ORIGINS`, `VITE_API_URL`.
+`AI_PROVIDER` (`none|groq|openai|gemini|fake`), `AI_EMBEDDING_PROVIDER` (`auto|gemini|openai|local`),
+provider keys/models, upload limits, `CORS_ORIGINS`, `VITE_API_URL`.
 
 Without an AI key everything still works: profiles are generated deterministically from AST/symbols
 with line evidence, and retrieval uses local hashing embeddings. Set `AI_PROVIDER=groq` (recommended,
